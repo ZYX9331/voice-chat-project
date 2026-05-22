@@ -4,6 +4,40 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        const docEl = document.documentElement;
+        const viewportMeta = document.querySelector('meta[name="viewport"]');
+        const coarsePointer =
+          window.matchMedia?.("(pointer: coarse)").matches ||
+          window.matchMedia?.("(any-pointer: coarse)").matches;
+        const minScreenSide = Math.min(
+          window.screen?.width || window.innerWidth,
+          window.screen?.height || window.innerHeight
+        );
+        const shouldLockDesktopViewport =
+          coarsePointer && minScreenSide >= 768 && window.innerWidth < 1280;
+
+        if (shouldLockDesktopViewport) {
+          docEl.classList.add("desktop-viewport-lock");
+          viewportMeta?.setAttribute(
+            "content",
+            "width=1440, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+          );
+        }
+
+        const syncAppHeight = () => {
+          const height = window.visualViewport?.height || window.innerHeight;
+          docEl.style.setProperty("--app-height", `${Math.round(height)}px`);
+        };
+
+        syncAppHeight();
+        window.addEventListener("resize", syncAppHeight, { passive: true });
+        window.visualViewport?.addEventListener("resize", syncAppHeight, {
+          passive: true,
+        });
+      })();
+    </script>
     <title>voice-chat-frontend</title>
   </head>
   <body>

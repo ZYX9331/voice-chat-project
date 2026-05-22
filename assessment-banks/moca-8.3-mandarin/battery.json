@@ -1,0 +1,100 @@
+{
+  "id": "moca-8.3-mandarin",
+  "label": "MoCA-8.3-Mandarin",
+  "version": "8.3",
+  "language": "zh-CN",
+  "runtimeMode": "tablet-web",
+  "defaultOrientation": "landscape",
+  "defaultInput": "pen-touch-audio",
+  "batteryType": "strict-moca",
+  "tasks": [
+    {
+      "stage": 1,
+      "taskId": "moca-trail-making",
+      "taskType": "trail-making",
+      "assetPath": "assets/images/1-1.svg",
+      "renderMode": "overlay-svg-canvas",
+      "storageMode": "strokes+svg"
+    },
+    {
+      "stage": 2,
+      "taskId": "moca-bed-copy",
+      "taskType": "copy-drawing",
+      "assetPath": "assets/images/1-2.svg",
+      "renderMode": "example-svg-plus-canvas",
+      "storageMode": "strokes+svg"
+    },
+    {
+      "stage": 3,
+      "taskId": "moca-clock-drawing",
+      "taskType": "clock-drawing",
+      "assetPath": null,
+      "renderMode": "blank-canvas",
+      "storageMode": "strokes+svg"
+    },
+    {
+      "stage": 4,
+      "taskId": "moca-naming",
+      "taskType": "naming",
+      "assetPaths": ["assets/images/2-1.png", "assets/images/2-2.png", "assets/images/2-3.png"],
+      "renderMode": "sequential-image-prompt",
+      "storageMode": "audio"
+    },
+    {
+      "stage": 5,
+      "taskId": "moca-immediate-memory",
+      "taskType": "memory-learning",
+      "assetPath": null,
+      "renderMode": "instruction-shell",
+      "storageMode": "stage-shell"
+    },
+    {
+      "stage": 6,
+      "taskId": "moca-attention",
+      "taskType": "attention",
+      "assetPath": null,
+      "renderMode": "instruction-shell",
+      "storageMode": "stage-shell"
+    },
+    {
+      "stage": 7,
+      "taskId": "moca-sentence-repetition",
+      "taskType": "sentence-repetition",
+      "assetPath": null,
+      "renderMode": "instruction-shell",
+      "storageMode": "stage-shell"
+    },
+    {
+      "stage": 8,
+      "taskId": "moca-verbal-fluency",
+      "taskType": "verbal-fluency",
+      "assetPath": null,
+      "renderMode": "timed-voice-response",
+      "storageMode": "audio"
+    },
+    {
+      "stage": 9,
+      "taskId": "moca-abstraction",
+      "taskType": "abstraction",
+      "assetPath": null,
+      "renderMode": "instruction-shell",
+      "storageMode": "stage-shell"
+    },
+    {
+      "stage": 10,
+      "taskId": "moca-delayed-recall",
+      "taskType": "delayed-recall",
+      "assetPath": null,
+      "renderMode": "instruction-shell",
+      "storageMode": "stage-shell"
+    },
+    {
+      "stage": 11,
+      "taskId": "moca-orientation",
+      "taskType": "orientation",
+      "assetPath": null,
+      "renderMode": "voice-response",
+      "storageMode": "audio"
+    }
+  ]
+}
