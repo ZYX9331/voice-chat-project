@@ -1,0 +1,40 @@
+{
+  "battery": "moca-8.3-mandarin",
+  "items": [
+    {
+      "stage": 1,
+      "taskId": "moca-trail-making",
+      "filename": "1-1.svg",
+      "kind": "reference",
+      "renderMode": "overlay-svg-canvas"
+    },
+    {
+      "stage": 2,
+      "taskId": "moca-bed-copy",
+      "filename": "1-2.svg",
+      "kind": "reference",
+      "renderMode": "example-svg-plus-canvas"
+    },
+    {
+      "stage": 4,
+      "taskId": "moca-naming",
+      "filename": "2-1.png",
+      "kind": "prompt-image",
+      "renderMode": "sequential-image-prompt"
+    },
+    {
+      "stage": 4,
+      "taskId": "moca-naming",
+      "filename": "2-2.png",
+      "kind": "prompt-image",
+      "renderMode": "sequential-image-prompt"
+    },
+    {
+      "stage": 4,
+      "taskId": "moca-naming",
+      "filename": "2-3.png",
+      "kind": "prompt-image",
+      "renderMode": "sequential-image-prompt"
+    }
+  ]
+}
