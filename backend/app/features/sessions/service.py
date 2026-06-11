@@ -163,6 +163,7 @@ def append_chat_turn(
     user_id: str,
     user_message: dict,
     assistant_text: str,
+    assistant_meta: dict | None = None,
     prompt_mode: str | None = None,
     system_prompt_snapshot: str | None = None,
 ) -> dict | None:
@@ -197,7 +198,7 @@ def append_chat_turn(
     if not user_message.get("createdAt"):
         user_message["createdAt"] = now_iso()
     session["messages"].append(user_message)
-    session["messages"].append(make_message("assistant", assistant_text))
+    session["messages"].append(make_message("assistant", assistant_text, assistant_meta))
     if user_message.get("role") == "user":
         session["lastUserAt"] = user_message.get("createdAt") or now_iso()
         session["unansweredInitiativeCount"] = 0

@@ -27,7 +27,7 @@ export default function Sidebar({
       <div className="sidebar-top">
         <div className="brand-row">
           <div className="brand-mark" aria-hidden="true">
-            <img src="/vite.svg" alt="" />
+            <img src="/logo.svg" alt="" />
           </div>
           <div className="brand-text">
             <div className="brand-title">认知陪伴助手</div>

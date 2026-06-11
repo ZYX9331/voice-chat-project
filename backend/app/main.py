@@ -55,6 +55,18 @@ app.include_router(get_auth_router())
 app.include_router(get_admin_router(STORE_LOCK))
 # ad-test: AD 筛查初始化、点击上报、阶段音频落盘（需要锁）
 app.include_router(get_ad_test_router(STORE_LOCK))
+# fluency: Stage 8 词语流畅性 SSE + LLM 蔬菜识别
+from app.features.ad_test.fluency_routes import router as fluency_router
+app.include_router(fluency_router)
+# abstraction: Stage 9 抽象思维 SSE + LLM 状态机
+from app.features.ad_test.abstraction_routes import router as abstraction_router
+app.include_router(abstraction_router)
+# recall: Stage 10 延迟回忆 + MIS SSE + 非流式 ASR
+from app.features.ad_test.recall_routes import router as recall_router
+app.include_router(recall_router)
+# orientation: Stage 11 定向 SSE + 非流式 ASR
+from app.features.ad_test.orientation_routes import router as orientation_router
+app.include_router(orientation_router)
 # companion: 主动消息/助手策略
 app.include_router(get_companion_router(STORE_LOCK))
 # research: 研究数据与资产管理

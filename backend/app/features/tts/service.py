@@ -541,6 +541,15 @@ async def synthesize_tts_v1_full_text(text: str, session_id: str | None = None) 
     reqid = uuid.uuid4().hex
     resource_id = _resolve_v1_resource_id()
     v1_token = _resolve_v1_access_token()
+    encoding = (TTS_ENCODING or "mp3").strip().lower()
+    if encoding in ("mpeg", ""):
+        encoding = "mp3"
+    elif encoding == "ogg":
+        encoding = "ogg_opus"
+    elif encoding == "raw":
+        encoding = "pcm"
+    elif encoding not in ("mp3", "wav", "ogg_opus", "pcm"):
+        encoding = "mp3"
     headers = {
         "Authorization": f"Bearer;{v1_token}",
         "Content-Type": "application/json",
@@ -555,8 +564,9 @@ async def synthesize_tts_v1_full_text(text: str, session_id: str | None = None) 
         "user": {"uid": "debug-user"},
         "audio": {
             "voice_type": TTS_VOICE_TYPE,
-            "encoding": "mp3",
+            "encoding": encoding,
             "speed_ratio": 1.0,
+            "sample_rate": TTS_SAMPLE_RATE,
         },
         "request": {
             "reqid": reqid,
@@ -596,7 +606,7 @@ async def synthesize_tts_v1_full_text(text: str, session_id: str | None = None) 
 
     session_tag = _safe_session_tag(session_id) if session_id else ""
     prefix = f"tts_full_{session_tag}_" if session_tag else "tts_full_"
-    filename = f"{prefix}{reqid}.mp3"
+    filename = f"{prefix}{reqid}.{_audio_ext_for_encoding(encoding)}"
     output_path = TTS_SEGMENTS_DIR / filename
     output_path.write_bytes(audio_bytes)
     return f"/tts/{filename}"
@@ -629,6 +639,8 @@ def _audio_ext_for_encoding(encoding: str) -> str:
     val = (encoding or "").lower()
     if val in ("mp3", "mpeg"):
         return "mp3"
+    if val == "wav":
+        return "wav"
     if val in ("ogg_opus", "ogg"):
         return "ogg"
     if val in ("pcm", "raw"):
@@ -655,7 +667,17 @@ def _save_tts_cache_index(index: dict[str, str]) -> None:
 
 
 def _build_tts_cache_key(text: str, cache_key: str | None) -> str:
-    seed = (cache_key or text).strip()
+    seed = "|".join(
+        [
+            (cache_key or text).strip(),
+            TTS_VOICE_TYPE,
+            TTS_ENCODING,
+            str(TTS_SAMPLE_RATE),
+            str(TTS_SPEED_RATIO),
+            _resolve_model_resource_id(),
+            _resolve_ws_connect_resource_id(),
+        ]
+    )
     digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:24]
     return f"tts_cache_{digest}"
 

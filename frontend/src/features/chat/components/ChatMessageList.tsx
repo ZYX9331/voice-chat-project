@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import type { ChatMsg } from "@features/chat/types/chat";
 import { resolveAudioUrl } from "@features/chat/utils/chatUtils";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
+import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 
 type ChatMessageListProps = {
   messages: ChatMsg[];
@@ -44,17 +45,15 @@ export default function ChatMessageList({
   ];
 
   async function replayAudio(audioSrc?: string, text?: string) {
-    await unlockAudio();
     if (audioSrc) {
-      const audio = new Audio(audioSrc);
-      void audio
-        .play()
-        .then(() => dismissAudioAutoplayBlocked())
-        .catch(() => {
-          notifyAudioAutoplayBlocked();
-        });
+      playExclusiveAudioUrl(audioSrc, {
+        unlockAudio,
+        onStarted: () => dismissAudioAutoplayBlocked(),
+        onError: () => notifyAudioAutoplayBlocked(),
+      });
       return;
     }
+    await unlockAudio();
     const spoken = (text || "").trim();
     if (!spoken || typeof window === "undefined" || !("speechSynthesis" in window)) {
       return;
@@ -74,20 +73,18 @@ export default function ChatMessageList({
     if (!target || target === lastAutoPlayRef.current) return;
     lastAutoPlayRef.current = target;
 
-    const audio = new Audio(target);
-    void (async () => {
-      await unlockAudio();
-      audio
-        .play()
-        .then(() => {
-          dismissAudioAutoplayBlocked();
-          onAutoPlayHandled();
-        })
-        .catch(() => {
-          notifyAudioAutoplayBlocked();
-          onAutoPlayHandled();
-        });
-    })();
+    return playExclusiveAudioUrl(target, {
+      unlockAudio,
+      stopOnDispose: false,
+      onStarted: () => {
+        dismissAudioAutoplayBlocked();
+        onAutoPlayHandled();
+      },
+      onError: () => {
+        notifyAudioAutoplayBlocked();
+        onAutoPlayHandled();
+      },
+    });
   }, [
     autoPlayAudioUrl,
     dismissAudioAutoplayBlocked,
@@ -107,7 +104,7 @@ export default function ChatMessageList({
           {emptyVariant === "companion" ? (
             <div className="companion-empty-greeting">
               <span className="companion-empty-logo" aria-hidden="true">
-                <img src="/vite.svg" alt="" />
+                <img src="/logo.svg" alt="" />
               </span>
               <span>{emptyTitle}</span>
             </div>

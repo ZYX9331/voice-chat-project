@@ -3,6 +3,8 @@ import type {
   SessionMeta,
   StreamEvent,
 } from "@features/chat/types/chat";
+import { uid } from "./uid";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 
 type MockUser = {
   id: string;
@@ -31,12 +33,6 @@ const ADMIN_USERNAMES = new Set(["demo1", "zyx"]);
 
 function nowIso() {
   return new Date().toISOString();
-}
-
-function uid(prefix: string) {
-  return `${prefix}_${Math.random().toString(16).slice(2, 10)}${Date.now().toString(
-    16
-  )}`;
 }
 
 function clone<T>(value: T): T {
@@ -188,7 +184,7 @@ function currentUserFromToken(token: string | null, state: MockState): MockUser 
 }
 
 function ensureCurrentUser(state: MockState) {
-  const user = currentUserFromToken(localStorage.getItem("auth_token"), state);
+  const user = currentUserFromToken(localStorage.getItem(AUTH_TOKEN_KEY), state);
   if (!user) {
     throw new Error("Not signed in. Please log in first.");
   }

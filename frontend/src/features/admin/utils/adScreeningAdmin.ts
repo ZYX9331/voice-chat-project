@@ -1,4 +1,5 @@
 import type { AdminAdSessionDetail } from "@features/admin/api/adminApi";
+import { buildSketchSvg } from "@features/ad-test/components/moca/sketchUtils";
 
 export const AD_STAGE_LIST = [1, 2, 3, 4, 5, 6, 7] as const;
 export const MOCA_STAGE_LIST = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
@@ -61,7 +62,7 @@ export function isMocaBattery(detail: AdminAdSessionDetail | null) {
   return detail?.metadata?.testBattery === "moca-8.3-mandarin";
 }
 
-export function getStageList(detail: AdminAdSessionDetail | null) {
+export function getStageList(detail: AdminAdSessionDetail | null): number[] {
   return isMocaBattery(detail) ? [...MOCA_STAGE_LIST] : [...AD_STAGE_LIST];
 }
 
@@ -70,6 +71,19 @@ export function getStageQuestion(detail: AdminAdSessionDetail | null, stage: num
     return MOCA_STAGE_QUESTIONS[stage] || "-";
   }
   return STAGE_QUESTIONS[stage] || "-";
+}
+
+export function getStageLlmReportText(detail: AdminAdSessionDetail | null, stage: number) {
+  const result = getStageResult(detail, stage);
+  const llmReport = result?.llmReport;
+  if (typeof llmReport !== "string") return "";
+  return llmReport.trim();
+}
+
+export function getStageQuestionDisplay(detail: AdminAdSessionDetail | null, stage: number) {
+  const llmReport = getStageLlmReportText(detail, stage);
+  if (llmReport) return llmReport;
+  return getStageQuestion(detail, stage);
 }
 
 export function getStageResult(detail: AdminAdSessionDetail | null, stage: number) {
@@ -84,9 +98,23 @@ export function getMocaStageScore(detail: AdminAdSessionDetail | null, stage: nu
   const result = getStageResult(detail, stage);
   const rawScore = result?.score;
   const rawMaxScore = result?.maxScore;
+  const defaultMaxScoreByStage: Record<number, number> = {
+    1: 1,
+    2: 1,
+    3: 3,
+    4: 3,
+    5: 0,
+    6: 6,
+    7: 2,
+    8: 1,
+    9: 2,
+    10: 5,
+    11: 6,
+  };
   return {
     score: typeof rawScore === "number" ? rawScore : 0,
-    maxScore: typeof rawMaxScore === "number" ? rawMaxScore : stage === 3 ? 3 : 1,
+    maxScore:
+      typeof rawMaxScore === "number" ? rawMaxScore : (defaultMaxScoreByStage[stage] ?? 1),
   };
 }
 
@@ -94,9 +122,18 @@ export function getMocaStageDrawingUrl(detail: AdminAdSessionDetail | null, stag
   const result = getStageResult(detail, stage);
   if (result?.responseKind !== "drawing") return null;
   const drawing = asRecord(result.drawingArtifact);
-  const svgContent = drawing?.svgContent;
-  if (typeof svgContent !== "string" || !svgContent.trim()) return null;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent)}`;
+  const svgContent = typeof drawing?.svgContent === "string" ? drawing.svgContent.trim() : "";
+  if (svgContent.startsWith("data:image/svg+xml")) return svgContent;
+  if (svgContent) {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgContent)}`;
+  }
+  const width = Number(drawing?.width || 0);
+  const height = Number(drawing?.height || 0);
+  const strokes = Array.isArray(drawing?.strokes) ? drawing.strokes : [];
+  if (width <= 0 || height <= 0 || strokes.length === 0) return null;
+  const rebuiltSvg = buildSketchSvg(width, height, strokes);
+  if (!rebuiltSvg.trim()) return null;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rebuiltSvg)}`;
 }
 
 export function getMocaStageEvaluation(
@@ -106,9 +143,10 @@ export function getMocaStageEvaluation(
   if (!isMocaBattery(detail)) return null;
   const result = getStageResult(detail, stage);
   const scoring = asRecord(result?.scoring);
-  if (!result || !scoring) return null;
+  if (!result) return null;
 
   if (stage === 1) {
+    if (!scoring) return null;
     const sequence = Array.isArray(scoring.sequence)
       ? (scoring.sequence as unknown[]).map((item) => String(item)).join(" -> ")
       : "";
@@ -137,6 +175,7 @@ export function getMocaStageEvaluation(
   }
 
   if (stage === 2) {
+    if (!scoring) return null;
     const criteriaMap = asRecord(scoring.criteria) || {};
     const criteria: MocaStageCriterion[] = [
       {
@@ -173,6 +212,7 @@ export function getMocaStageEvaluation(
   }
 
   if (stage === 3) {
+    if (!scoring) return null;
     const minuteHandAngle =
       typeof scoring?.hands === "object" && scoring.hands && !Array.isArray(scoring.hands)
         ? asRecord(scoring.hands)?.minuteHandAngle
@@ -205,6 +245,198 @@ export function getMocaStageEvaluation(
           ? `本题得分 ${result.score}/${result.maxScore}。钟表按轮廓、数字、指针三项分别计分。`
           : "本题已完成自动评分。",
       criteria,
+    };
+  }
+
+  if (stage === 4) {
+    const items = Array.isArray(result.items) ? result.items : [];
+    const criteria = items.map((item, index) => {
+      const row = asRecord(item) || {};
+      return {
+        label: `图片 ${index + 1}：${String(row.target || "-")}`,
+        passed: Boolean(row.isCorrect),
+        detail: `回答：${String(row.transcript || "未作答")}`,
+      };
+    });
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 3}。三张动物图片各计 1 分。`,
+      criteria,
+    };
+  }
+
+  if (stage === 5) {
+    const rounds = Array.isArray(result.rounds) ? result.rounds : [];
+    const criteria = rounds.map((item, index) => {
+      const row = asRecord(item) || {};
+      const words = Array.isArray(row.recalledWords)
+        ? (row.recalledWords as unknown[]).map((value) => String(value)).join("、")
+        : "";
+      return {
+        label: `第 ${index + 1} 轮即时回忆`,
+        passed: true,
+        detail: words ? `回忆到：${words}` : "未识别到有效词语",
+      };
+    });
+    return {
+      summary: "本题只记录学习表现，不计入 MoCA 30 分总分。",
+      criteria,
+    };
+  }
+
+  if (stage === 6) {
+    const digitSpan = asRecord(result.digitSpan) || {};
+    const forward = asRecord(digitSpan.forward) || {};
+    const backward = asRecord(digitSpan.backward) || {};
+    const vigilance = asRecord(result.vigilance) || {};
+    const serialSevens = asRecord(result.serialSevens) || {};
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 6}。由数字广度、警觉性、连续减 7 组成。`,
+      criteria: [
+        {
+          label: "正序数字广度",
+          passed: Boolean(forward.isCorrect),
+          detail: `作答：${
+            Array.isArray(forward.answered) && forward.answered.length > 0
+              ? (forward.answered as unknown[]).join(" ")
+              : "未作答"
+          }`,
+        },
+        {
+          label: "逆序数字广度",
+          passed: Boolean(backward.isCorrect),
+          detail: `作答：${
+            Array.isArray(backward.answered) && backward.answered.length > 0
+              ? (backward.answered as unknown[]).join(" ")
+              : "未作答"
+          }`,
+        },
+        {
+          label: "警觉性",
+          passed: Number(vigilance.score || 0) > 0,
+          detail: `命中 ${String(vigilance.hitCount ?? 0)}，漏点 ${String(vigilance.missCount ?? 0)}，误点 ${String(vigilance.falsePositiveCount ?? 0)}`,
+        },
+        {
+          label: "连续减 7",
+          passed: Number(serialSevens.score || 0) > 0,
+          detail: `正确步数 ${String(serialSevens.correctCount ?? 0)} / 5`,
+        },
+      ],
+    };
+  }
+
+  if (stage === 7) {
+    const items = Array.isArray(result.items) ? result.items : [];
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 2}。两句都要求逐字准确复述。`,
+      criteria: items.map((item, index) => {
+        const row = asRecord(item) || {};
+        return {
+          label: `句子 ${index + 1}`,
+          passed: Boolean(row.isCorrect),
+          detail: `回答：${String(row.transcript || "未作答")}`,
+        };
+      }),
+    };
+  }
+
+  if (stage === 8) {
+    const validTerms = Array.isArray(result.validTerms)
+      ? (result.validTerms as unknown[]).map((item) => String(item))
+      : [];
+    const invalidTerms = Array.isArray(result.invalidTerms)
+      ? (result.invalidTerms as unknown[]).map((item) => String(item))
+      : [];
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 1}。60 秒内说出 11 个及以上不同蔬菜记 1 分。`,
+      criteria: [
+        {
+          label: "有效蔬菜数量达到 11 个",
+          passed: Number(result.validCount || 0) >= 11,
+          detail: `有效 ${String(result.validCount ?? 0)} 个；重复 ${String(result.repetitionCount ?? 0)} 个`,
+        },
+        {
+          label: "识别到的有效蔬菜",
+          passed: validTerms.length > 0,
+          detail: validTerms.join("、") || "暂无",
+        },
+        {
+          label: "非蔬菜或未识别词",
+          passed: invalidTerms.length === 0,
+          detail: invalidTerms.join("、") || "无",
+        },
+      ],
+    };
+  }
+
+  if (stage === 9) {
+    const example = asRecord(result.example) || {};
+    const items = Array.isArray(result.items) ? result.items : [];
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 2}。只对后两道正式题计分。`,
+      criteria: [
+        {
+          label: "示例：桔子和香蕉",
+          passed: Boolean(example.isCorrect),
+          detail: `回答：${String(example.transcript || "未作答")}`,
+        },
+        ...items.map((item, index) => {
+          const row = asRecord(item) || {};
+          return {
+            label: `正式题 ${index + 1}：${String(row.label || "-")}`,
+            passed: Boolean(row.isCorrect),
+            detail: `回答：${String(row.transcript || "未作答")}`,
+          };
+        }),
+      ],
+    };
+  }
+
+  if (stage === 10) {
+    const recalledWords = Array.isArray(result.recalledWords)
+      ? (result.recalledWords as unknown[]).map((item) => String(item))
+      : [];
+    const missingWords = Array.isArray(result.missingWords)
+      ? (result.missingWords as unknown[]).map((item) => String(item))
+      : [];
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 5}。自由回忆每个正确词记 1 分。`,
+      criteria: [
+        {
+          label: "成功自由回忆的词语",
+          passed: recalledWords.length > 0,
+          detail: recalledWords.join("、") || "无",
+        },
+        {
+          label: "未回忆出的词语",
+          passed: missingWords.length === 0,
+          detail: missingWords.join("、") || "无",
+        },
+      ],
+    };
+  }
+
+  if (stage === 11) {
+    const details = asRecord(result.details) || {};
+    const order: Array<[string, string]> = [
+      ["year", "年份"],
+      ["month", "月份"],
+      ["date", "日期"],
+      ["weekday", "星期"],
+      ["locationName", "地点名称"],
+      ["city", "城市"],
+    ];
+    return {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 6}。日期和地点六项各计 1 分。`,
+      criteria: order.map(([key, label]) => {
+        const row = asRecord(details[key]) || {};
+        const expected = row.expected == null ? "-" : String(row.expected);
+        const answered = row.answered == null ? "未记录" : String(row.answered);
+        return {
+          label,
+          passed: Boolean(row.isCorrect),
+          detail: `作答：${answered}；标准：${expected}`,
+        };
+      }),
     };
   }
 

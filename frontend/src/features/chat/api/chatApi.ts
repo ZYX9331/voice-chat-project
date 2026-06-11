@@ -1,5 +1,7 @@
 import { API_BASE } from "@shared/config";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { FRONTEND_ONLY } from "@shared/devMode";
+import { getErrorMessage } from "@shared/errorUtils";
 import {
   mockDeleteSession,
   mockFetchSessionDetail,
@@ -15,10 +17,6 @@ import type {
 } from "@features/chat/types/chat";
 
 let unauthorizedHandler: (() => void) | null = null;
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
 
 function isCompanionSessionMeta(item: SessionMeta) {
   const title = (item.title || "").trim();
@@ -40,7 +38,7 @@ function triggerUnauthorized(message: string): never {
 }
 
 function getAuthTokenOrThrow() {
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (!token) {
     return triggerUnauthorized("Not signed in. Please log in first.");
   }

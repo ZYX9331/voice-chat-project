@@ -1,0 +1,272 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AsrTranscriptPanel } from "@shared/asr/AsrTranscriptPanel";
+import { useStreamAsr } from "@shared/asr/useStreamAsr";
+import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types/adTest";
+
+type Phase = "preparing" | "playing" | "listening" | "thinking" | "done";
+
+type Scores = {
+  pair1: number | null;
+  pair2: number | null;
+};
+
+type Props = {
+  stage: TestStage;
+  title: string;
+  description: string;
+  onAudioReady: (blob: Blob, options?: AdTestAudioReadyOptions) => void;
+  onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
+  disabled?: boolean;
+};
+
+const AUDIO_BASE = "/api/v1/ad-test/banks/moca-8.3-mandarin/assets/tts-audio";
+const DEFAULT_LABEL = "练习题：桔子和香蕉";
+const TIMEOUT_SECONDS = 30;
+
+export default function MocaAbstractionStage({
+  title,
+  description,
+  onAudioReady,
+  onRecordingStateChange,
+  disabled = false,
+}: Props) {
+  const [phase, setPhase] = useState<Phase>("preparing");
+  const [promptLabel, setPromptLabel] = useState(DEFAULT_LABEL);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [scores, setScores] = useState<Scores>({ pair1: null, pair2: null });
+
+  const sseRef = useRef<EventSource | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const didStartRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+
+  const clearRecordingTimer = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    setSecondsLeft(null);
+  }, []);
+
+  const postJson = useCallback(async (path: string, body?: Record<string, unknown>) => {
+    const token = localStorage.getItem("auth_token") ?? "";
+    await fetch(`${path}?token=${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  }, []);
+
+  const submitResponse = useCallback(
+    async (text: string) => {
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
+      clearRecordingTimer();
+      setPhase("thinking");
+      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+      asr.stop();
+      try {
+        await postJson("/api/v1/ad-test/abstraction/respond", { text });
+      } catch {
+        isSubmittingRef.current = false;
+      }
+    },
+    [clearRecordingTimer, onRecordingStateChange, postJson]
+  );
+
+  const asr = useStreamAsr({
+    stage: 9,
+    onTranscript: (text, isFinal) => {
+      if (!isFinal) return;
+      void submitResponse(text.trim());
+    },
+  });
+
+  const startRecordingTimer = useCallback(() => {
+    clearRecordingTimer();
+    const endAt = Date.now() + TIMEOUT_SECONDS * 1000;
+    setSecondsLeft(TIMEOUT_SECONDS);
+    recordingTimerRef.current = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      onRecordingStateChange?.({ isRecording: true, secondsLeft: remaining });
+      if (remaining > 0) return;
+      clearRecordingTimer();
+      void submitResponse("");
+    }, 200);
+  }, [clearRecordingTimer, onRecordingStateChange, submitResponse]);
+
+  const playAudioSequence = useCallback(
+    async (files: string[]) => {
+      clearRecordingTimer();
+      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+      asr.stop();
+      setPhase("playing");
+
+      for (const file of files) {
+        await new Promise<void>((resolve) => {
+          const audio = new Audio(`${AUDIO_BASE}/${file}`);
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          audio.play().catch(() => resolve());
+        });
+      }
+
+      await postJson("/api/v1/ad-test/abstraction/audio-done");
+    },
+    [asr, clearRecordingTimer, onRecordingStateChange, postJson]
+  );
+
+  const connectSse = useCallback(async () => {
+    const token = localStorage.getItem("auth_token") ?? "";
+    const eventSource = new EventSource(
+      `/api/v1/ad-test/abstraction/stream?token=${encodeURIComponent(token)}`
+    );
+    sseRef.current = eventSource;
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      eventSource.onopen = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+
+      eventSource.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("abstraction sse failed"));
+        }
+      };
+
+      eventSource.addEventListener("play_audio", (event) => {
+        const data = JSON.parse(event.data) as { files?: string[]; label?: string };
+        if (data.label) setPromptLabel(data.label);
+        if (Array.isArray(data.files) && data.files.length > 0) {
+          void playAudioSequence(data.files);
+        }
+      });
+
+      eventSource.addEventListener("start_recording", (event) => {
+        const data = JSON.parse(event.data) as { label?: string };
+        if (data.label) setPromptLabel(data.label);
+        isSubmittingRef.current = false;
+        setPhase("listening");
+        onRecordingStateChange?.({ isRecording: true, secondsLeft: TIMEOUT_SECONDS });
+        void asr.start().then(() => {
+          startRecordingTimer();
+        });
+      });
+
+      eventSource.addEventListener("task_complete", (event) => {
+        const data = JSON.parse(event.data) as {
+          scores?: Scores;
+          total_score?: number;
+        };
+        clearRecordingTimer();
+        asr.stop();
+        setScores(data.scores ?? { pair1: null, pair2: null });
+        setPhase("done");
+        onRecordingStateChange?.({ isRecording: false, secondsLeft: 0 });
+        onAudioReady(new Blob([], { type: "audio/webm" }), {
+          shouldAdvanceStage: true,
+          advanceImmediately: true,
+          skipAudioUpload: true,
+        });
+      });
+    });
+  }, [
+    asr,
+    clearRecordingTimer,
+    onAudioReady,
+    onRecordingStateChange,
+    playAudioSequence,
+    startRecordingTimer,
+  ]);
+
+  const bootstrap = useCallback(async () => {
+    if (disabled || didStartRef.current) return;
+    didStartRef.current = true;
+    setScores({ pair1: null, pair2: null });
+    setPromptLabel(DEFAULT_LABEL);
+    setPhase("preparing");
+    await connectSse();
+    await postJson("/api/v1/ad-test/abstraction/init");
+  }, [connectSse, disabled, postJson]);
+
+  const handleManualSubmit = useCallback(() => {
+    if (phase !== "listening") return;
+    const text = (asr.finalText || asr.transcript || "").trim();
+    void submitResponse(text);
+  }, [asr.finalText, asr.transcript, phase, submitResponse]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    return () => {
+      clearRecordingTimer();
+      sseRef.current?.close();
+      sseRef.current = null;
+      asr.stop();
+    };
+  }, [asr, clearRecordingTimer]);
+
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-4 py-6">
+      <h2 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h2>
+      <p className="mt-2 text-sm text-slate-600">{description}</p>
+
+      <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white px-5 py-4 text-base leading-7 text-slate-800 shadow-sm">
+        我告诉您两个词语。请告诉我，它们属于哪一类。
+      </div>
+
+      <div className="mt-6 rounded-[1.75rem] border border-slate-200 bg-white px-6 py-5 text-center shadow-sm">
+        <div className="text-sm font-semibold tracking-[0.2em] text-slate-500">
+          {phase === "preparing"
+            ? "准备中"
+            : phase === "playing"
+              ? "正在播报"
+              : phase === "listening"
+                ? "请作答"
+                : phase === "thinking"
+                  ? "识别处理中"
+                  : "完成"}
+        </div>
+        <div className="mt-3 text-lg font-semibold text-slate-700">{promptLabel}</div>
+        {phase === "listening" && secondsLeft !== null ? (
+          <div className="mt-2 text-sm text-slate-500">剩余 {secondsLeft} 秒</div>
+        ) : null}
+        <div className="mt-2 text-sm text-slate-500">
+          题目 1: {scores.pair1 === null ? "—" : scores.pair1 === 1 ? "✓" : "✗"} | 题目 2:{" "}
+          {scores.pair2 === null ? "—" : scores.pair2 === 1 ? "✓" : "✗"}
+        </div>
+      </div>
+
+      <AsrTranscriptPanel
+        status={asr.status}
+        transcript={asr.transcript}
+        error={asr.error}
+        debug={asr.debug}
+        label="实时转写"
+      />
+
+      <div className="mt-6">
+        {phase === "listening" ? (
+          <button
+            onClick={handleManualSubmit}
+            className="w-full rounded-xl bg-red-600 px-6 py-4 text-lg font-medium text-white transition-colors hover:bg-red-700"
+          >
+            回答完成
+          </button>
+        ) : phase === "done" ? (
+          <p className="text-center text-sm text-slate-400">等待跳转...</p>
+        ) : (
+          <p className="text-center text-sm text-slate-400">请按语音提示作答</p>
+        )}
+      </div>
+    </div>
+  );
+}

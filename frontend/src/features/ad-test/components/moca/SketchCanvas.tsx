@@ -1,16 +1,34 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eraser, PenLine, RotateCcw } from "lucide-react";
 import type { DrawingArtifactPayload, SketchPoint, SketchStroke } from "@features/ad-test/types/adTest";
 import { buildSketchSvg } from "@features/ad-test/components/moca/sketchUtils";
+import {
+  buildCanvasFrameStyle,
+  type DrawingBackgroundPlacement,
+  type DrawingViewportContract,
+} from "@features/ad-test/components/moca/drawingViewport";
+import {
+  hasCanvasAspectRatioDrift,
+  mapClientPointToCanvas,
+  toCanvasPercent,
+} from "@features/ad-test/components/moca/sketchCanvasGeometry";
+import { uid } from "@shared/uid";
 
 type SketchCanvasProps = {
   width?: number;
   height?: number;
   backgroundImageUrl?: string;
+  backgroundAssetPath?: string;
+  backgroundLayer?: ReactNode;
   backgroundContain?: boolean;
+  backgroundPlacement?: DrawingBackgroundPlacement;
+  exportBackgroundImageUrl?: string;
+  exportBackgroundContain?: boolean;
   overlayOpacity?: number;
+  overlay?: ReactNode;
   className?: string;
   disabled?: boolean;
+  viewportContract?: DrawingViewportContract;
   onChange?: (payload: DrawingArtifactPayload) => void;
 };
 
@@ -22,24 +40,30 @@ type PointerPreviewState = {
 
 type DrawingPointerKind = "mouse" | "touch" | "pen";
 
-function uid() {
-  return `stroke_${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export default function SketchCanvas({
   width = 960,
   height = 560,
   backgroundImageUrl,
+  backgroundAssetPath,
+  backgroundLayer,
   backgroundContain = true,
+  backgroundPlacement,
+  exportBackgroundImageUrl,
+  exportBackgroundContain = backgroundContain,
   overlayOpacity = 1,
+  overlay,
   className = "",
   disabled = false,
+  viewportContract,
   onChange,
 }: SketchCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const layoutWarningShownRef = useRef(false);
   const drawingRef = useRef(false);
   const activeStrokeRef = useRef<SketchStroke | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
+  const penLockedRef = useRef(false);
   const [tool, setTool] = useState<"pen" | "eraser">("pen");
   const [strokes, setStrokes] = useState<SketchStroke[]>([]);
   const [durationMs, setDurationMs] = useState(0);
@@ -49,17 +73,39 @@ export default function SketchCanvas({
     visible: false,
   });
   const [activePointerType, setActivePointerType] = useState<DrawingPointerKind>("touch");
+  const frameStyle = useMemo(() => buildCanvasFrameStyle(width, height), [height, width]);
 
   const snapshot = useMemo<DrawingArtifactPayload>(() => {
     return {
       width,
       height,
       strokes,
-      svgContent: buildSketchSvg(width, height, strokes),
-      backgroundAssetPath: backgroundImageUrl,
+      svgContent: buildSketchSvg(width, height, strokes, {
+        backgroundImageHref: exportBackgroundImageUrl,
+        backgroundContain: exportBackgroundContain,
+        backgroundPlacement,
+      }),
+      backgroundAssetPath: backgroundAssetPath ?? backgroundImageUrl,
       durationMs,
+      viewport:
+        viewportContract || {
+          canvasWidth: width,
+          canvasHeight: height,
+          background: backgroundPlacement,
+        },
     };
-  }, [backgroundImageUrl, durationMs, height, strokes, width]);
+  }, [
+    backgroundAssetPath,
+    backgroundImageUrl,
+    backgroundPlacement,
+    durationMs,
+    exportBackgroundContain,
+    exportBackgroundImageUrl,
+    height,
+    strokes,
+    viewportContract,
+    width,
+  ]);
 
   useEffect(() => {
     startedAtRef.current = Date.now();
@@ -75,8 +121,8 @@ export default function SketchCanvas({
     const ratio = window.devicePixelRatio || 1;
     canvas.width = width * ratio;
     canvas.height = height * ratio;
-    canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -107,18 +153,73 @@ export default function SketchCanvas({
     }
   }, [height, strokes, width]);
 
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const checkLayout = () => {
+      const rect = canvas.getBoundingClientRect();
+      if (
+        !layoutWarningShownRef.current &&
+        hasCanvasAspectRatioDrift(rect, width, height)
+      ) {
+        layoutWarningShownRef.current = true;
+        console.warn(
+          "[SketchCanvas] Canvas aspect ratio drift detected. Responsive layout changes may break pointer alignment.",
+          {
+            expectedAspectRatio: width / height,
+            actualAspectRatio: rect.width / rect.height,
+            logicalSize: { width, height },
+            renderedSize: { width: rect.width, height: rect.height },
+          }
+        );
+      }
+    };
+
+    checkLayout();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(checkLayout);
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [height, width]);
+
   function getPoint(event: React.PointerEvent<HTMLCanvasElement>): SketchPoint {
-    const rect = event.currentTarget.getBoundingClientRect();
+    const point = mapClientPointToCanvas(
+      event.clientX,
+      event.clientY,
+      event.currentTarget.getBoundingClientRect(),
+      width,
+      height
+    );
     return {
-      x: Math.max(0, Math.min(width, event.clientX - rect.left)),
-      y: Math.max(0, Math.min(height, event.clientY - rect.top)),
+      x: point.x,
+      y: point.y,
       t: Date.now(),
     };
   }
 
+  function normalizePointerType(pointerType: string): DrawingPointerKind {
+    return pointerType === "mouse" || pointerType === "pen" ? pointerType : "touch";
+  }
+
+  function shouldIgnorePointer(event: React.PointerEvent<HTMLCanvasElement>) {
+    const pointerType = normalizePointerType(event.pointerType);
+    if (penLockedRef.current && pointerType !== "pen") {
+      return true;
+    }
+    if (
+      drawingRef.current &&
+      activePointerIdRef.current != null &&
+      activePointerIdRef.current !== event.pointerId
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   function resolveStrokeSize(pointerType: string, nextTool: "pen" | "eraser") {
-    const normalized: DrawingPointerKind =
-      pointerType === "mouse" || pointerType === "pen" ? pointerType : "touch";
+    const normalized = normalizePointerType(pointerType);
     if (nextTool === "eraser") {
       return normalized === "pen" ? 22 : 26;
     }
@@ -145,11 +246,13 @@ export default function SketchCanvas({
 
   function handlePointerDown(event: React.PointerEvent<HTMLCanvasElement>) {
     if (disabled) return;
+    if (shouldIgnorePointer(event)) return;
     drawingRef.current = true;
-    const pointerType =
-      event.pointerType === "mouse" || event.pointerType === "pen"
-        ? event.pointerType
-        : "touch";
+    const pointerType = normalizePointerType(event.pointerType);
+    if (pointerType === "pen") {
+      penLockedRef.current = true;
+    }
+    activePointerIdRef.current = event.pointerId;
     setActivePointerType(pointerType);
     const point = getPoint(event);
     setPointerPreview({ x: point.x, y: point.y, visible: true });
@@ -166,6 +269,7 @@ export default function SketchCanvas({
 
   function handlePointerMove(event: React.PointerEvent<HTMLCanvasElement>) {
     if (disabled) return;
+    if (shouldIgnorePointer(event)) return;
     const point = getPoint(event);
     setPointerPreview({ x: point.x, y: point.y, visible: true });
     if (!drawingRef.current) return;
@@ -173,18 +277,24 @@ export default function SketchCanvas({
   }
 
   function finishStroke(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (activePointerIdRef.current !== event.pointerId) return;
     if (!drawingRef.current) return;
     drawingRef.current = false;
     const point = getPoint(event);
     updateStroke(point);
-    if (event.pointerType !== "mouse") {
+    if (normalizePointerType(event.pointerType) !== "mouse") {
       setPointerPreview({ x: point.x, y: point.y, visible: false });
     }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    activePointerIdRef.current = null;
     activeStrokeRef.current = null;
   }
 
   function handlePointerEnter(event: React.PointerEvent<HTMLCanvasElement>) {
     if (disabled) return;
+    if (shouldIgnorePointer(event)) return;
     const point = getPoint(event);
     setPointerPreview({ x: point.x, y: point.y, visible: true });
   }
@@ -197,6 +307,9 @@ export default function SketchCanvas({
     setStrokes([]);
     startedAtRef.current = Date.now();
     setDurationMs(0);
+    drawingRef.current = false;
+    activePointerIdRef.current = null;
+    activeStrokeRef.current = null;
   }
 
   return (
@@ -227,14 +340,29 @@ export default function SketchCanvas({
 
       <div
         className={`moca-canvas-frame ${disabled ? "" : "preview-enabled"}`.trim()}
-        style={{ width, height }}
+        style={frameStyle}
       >
-        {backgroundImageUrl ? (
+        {backgroundLayer ? (
+          <div className="moca-canvas-background-layer">{backgroundLayer}</div>
+        ) : null}
+        {!backgroundLayer && backgroundImageUrl ? (
           <img
             src={backgroundImageUrl}
             alt=""
-            className={`moca-canvas-background ${backgroundContain ? "contain" : "cover"}`}
-            style={{ opacity: overlayOpacity }}
+            className={`moca-canvas-background ${
+              backgroundPlacement ? "explicit" : backgroundContain ? "contain" : "cover"
+            }`}
+            style={
+              backgroundPlacement
+                ? {
+                    opacity: overlayOpacity,
+                    left: toCanvasPercent(backgroundPlacement.placement.x, width),
+                    top: toCanvasPercent(backgroundPlacement.placement.y, height),
+                    width: toCanvasPercent(backgroundPlacement.placement.width, width),
+                    height: toCanvasPercent(backgroundPlacement.placement.height, height),
+                  }
+                : { opacity: overlayOpacity }
+            }
             draggable={false}
           />
         ) : null}
@@ -254,10 +382,14 @@ export default function SketchCanvas({
             hidePointerPreview();
           }}
         />
+        {overlay}
         {pointerPreview.visible ? (
           <div
             className={`moca-pointer-preview ${tool === "eraser" ? "eraser" : "pen"}`}
-            style={{ left: pointerPreview.x, top: pointerPreview.y }}
+            style={{
+              left: toCanvasPercent(pointerPreview.x, width),
+              top: toCanvasPercent(pointerPreview.y, height),
+            }}
             aria-hidden="true"
           >
             {tool === "eraser" ? (

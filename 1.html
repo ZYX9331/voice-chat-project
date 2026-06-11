@@ -1,0 +1,1099 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>认知筛查审核平台 · MoCA v8.3 Mandarin</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{
+  font-family:'Microsoft YaHei','PingFang SC','Hiragino Sans GB','Noto Sans SC',sans-serif;
+  font-size:13px;color:#1E293B;background:#EEF2F7;
+  display:flex;flex-direction:column;
+}
+
+/* ─── HEADER ─── */
+.hdr{
+  height:48px;background:#1A3560;border-bottom:1px solid #253F72;
+  display:flex;align-items:center;padding:0 16px;gap:12px;color:#fff;flex-shrink:0;
+}
+.hdr-logo{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:700;white-space:nowrap}
+.hdr-icon{
+  width:28px;height:28px;border-radius:6px;background:#3B82F6;
+  display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;
+}
+.hdr-sep{width:1px;height:24px;background:rgba(255,255,255,.2)}
+.hdr-meta{font-size:12px;opacity:.78;display:flex;gap:14px}
+.hdr-r{margin-left:auto;display:flex;align-items:center;gap:8px}
+.hdr-time{font-size:12px;opacity:.78;font-variant-numeric:tabular-nums}
+.hdr-btn{padding:3px 10px;border:1px solid rgba(255,255,255,.28);border-radius:3px;background:rgba(255,255,255,.08);color:#fff;cursor:pointer;font-size:12px;font-family:inherit}
+.hdr-btn:hover{background:rgba(255,255,255,.16)}
+
+/* ─── LAYOUT ─── */
+.main{display:flex;flex:1;overflow:hidden}
+
+/* ─── SIDEBAR ─── */
+.sb{width:212px;background:#fff;border-right:1px solid #E2E8F0;display:flex;flex-direction:column;flex-shrink:0}
+.sb-hdr{padding:9px 11px;background:#F8FAFC;border-bottom:1px solid #E2E8F0}
+.sb-title{font-size:12px;font-weight:700;color:#1A3560}
+.sb-sub{font-size:11px;color:#94A3B8;margin-top:1px}
+.sb-tabs{display:flex;border-bottom:1px solid #E2E8F0}
+.sbt{flex:1;padding:6px 2px;text-align:center;font-size:11px;cursor:pointer;color:#64748B;border-bottom:2px solid transparent;transition:.15s}
+.sbt.on{color:#1A3560;border-bottom-color:#3B82F6;font-weight:700}
+.wl{flex:1;overflow-y:auto}
+.wi{padding:7px 9px;border-bottom:1px solid #F1F5F9;cursor:pointer;transition:.12s}
+.wi:hover{background:#F8FAFC}
+.wi.on{background:#EFF6FF;border-left:3px solid #3B82F6}
+.wi-row1{display:flex;align-items:center;gap:5px;margin-bottom:2px}
+.wi-name{font-size:12px;font-weight:600;color:#0F172A}
+.wi-meta{font-size:11px;color:#94A3B8;margin-bottom:3px}
+.wi-row2{display:flex;align-items:center;gap:5px}
+.urgdot{width:6px;height:6px;border-radius:50%;flex-shrink:0}
+.ud-r{background:#EF4444}.ud-o{background:#F97316}.ud-y{background:#EAB308}.ud-g{background:#22C55E}
+
+/* Score pills */
+.spill{font-size:11px;font-weight:700;padding:1px 6px;border-radius:8px}
+.sp-n{background:#DCFCE7;color:#166534}.sp-m{background:#FEF9C3;color:#854D0E}
+.sp-mo{background:#FFEDD5;color:#9A3412}.sp-s{background:#FEE2E2;color:#991B1B}
+
+/* Status */
+.stg{font-size:10px;padding:1px 5px;border-radius:2px;white-space:nowrap}
+.st-p{background:#FEF3C7;color:#92400E;border:1px solid #FDE68A}
+.st-r{background:#DBEAFE;color:#1E40AF;border:1px solid #BFDBFE}
+.st-d{background:#D1FAE5;color:#065F46;border:1px solid #A7F3D0}
+
+/* ─── CONTENT ─── */
+.ca{flex:1;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+
+/* ─── PATIENT BAR ─── */
+.pbar{background:#fff;border-bottom:2px solid #3B82F6;flex-shrink:0}
+.pb-top{
+  display:flex;align-items:center;padding:7px 14px;gap:0;
+  background:linear-gradient(90deg,#EFF6FF,#F8FAFC);border-bottom:1px solid #DBEAFE;
+}
+.p-name{font-size:16px;font-weight:700;color:#1A3560}
+.vb{width:1px;height:16px;background:#CBD5E1;margin:0 10px;flex-shrink:0}
+.ifl{display:flex;align-items:center;gap:3px}
+.ifl-l{font-size:11px;color:#94A3B8}
+.ifl-v{font-size:12px;color:#334155;font-weight:500}
+.score-hero{
+  margin-left:auto;display:flex;align-items:center;gap:10px;
+  background:#FEF2F2;border:1px solid #FECACA;border-radius:16px;padding:5px 14px;
+}
+.sh-num{font-size:22px;font-weight:800;color:#DC2626;line-height:1}
+.sh-denom{font-size:12px;color:#94A3B8;align-self:flex-end;margin-bottom:2px}
+.sh-pipe{width:1px;height:24px;background:#FECACA}
+.sh-info{display:flex;flex-direction:column;gap:1px}
+.sh-risk{font-size:12px;font-weight:700;color:#DC2626}
+.sh-cutoff{font-size:10px;color:#F87171}
+.pb-bot{display:flex;align-items:center;padding:4px 14px;gap:0}
+
+/* ─── TABS ─── */
+.tnav{display:flex;background:#fff;border-bottom:1px solid #E2E8F0;padding:0 12px;flex-shrink:0}
+.ti{padding:8px 14px;font-size:13px;cursor:pointer;color:#64748B;border-bottom:2px solid transparent;margin-bottom:-1px;transition:.15s;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.ti:hover{color:#1A3560}
+.ti.on{color:#1A3560;border-bottom-color:#3B82F6;font-weight:700}
+.ti-n{font-size:10px;padding:1px 5px;border-radius:8px;background:#FEE2E2;color:#991B1B;font-weight:700}
+
+/* ─── TAB CONTENT ─── */
+.tc{flex:1;overflow-y:auto;background:#EEF2F7;padding:12px}
+
+/* ─────── TAB 1: OVERVIEW ─────── */
+.ov{display:grid;grid-template-columns:300px 1fr;gap:12px}
+
+/* Cards */
+.card{background:#fff;border:1px solid #E2E8F0;border-radius:5px;overflow:hidden}
+.ch{padding:7px 12px;background:#F8FAFC;border-bottom:1px solid #E2E8F0;display:flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:#1A3560}
+.ch-dot{width:7px;height:7px;border-radius:50%;background:#3B82F6;flex-shrink:0}
+.cb{padding:10px 12px}
+
+/* Radar */
+.radar-wrap{display:flex;justify-content:center;padding:4px 0 0}
+
+/* Domain bars */
+.dom-row{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.dom-row:last-child{margin-bottom:0}
+.dom-lbl{width:86px;font-size:11px;color:#475569;text-align:right;flex-shrink:0;line-height:1.3}
+.dom-bg{flex:1;height:13px;background:#F1F5F9;border-radius:6px;overflow:hidden;position:relative}
+.dom-fill{height:100%;border-radius:6px;position:relative}
+.fill-g{background:#10B981}.fill-y{background:#EAB308}.fill-o{background:#F97316}.fill-r{background:#EF4444}
+.dom-num{width:36px;font-size:11px;font-weight:700;text-align:right;flex-shrink:0}
+
+/* Flag list */
+.fl{display:flex;flex-direction:column;gap:7px}
+.fi{
+  background:#FFFBEB;border:1px solid #FDE68A;border-left:3px solid #F59E0B;
+  border-radius:4px;padding:8px 10px;
+}
+.fi-top{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.fi-icon{font-size:13px}
+.fi-title{font-size:12px;font-weight:700;color:#92400E;flex:1}
+.conf-badge{font-size:10px;padding:2px 6px;border-radius:8px;font-weight:700;white-space:nowrap}
+.cb-h{background:#DCFCE7;color:#166534}.cb-m{background:#FEF9C3;color:#854D0E}.cb-l{background:#FEE2E2;color:#991B1B}
+.fi-transcript{
+  font-size:11px;color:#475569;background:#FFFEF5;border:1px solid #FDE68A;
+  border-radius:3px;padding:4px 7px;margin-bottom:5px;line-height:1.55;font-style:italic;
+}
+.fi-note{font-size:11px;color:#A16207;margin-bottom:5px}
+.fi-actions{display:flex;gap:5px}
+.fab{padding:3px 9px;border-radius:3px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid;transition:.12s}
+.fab-play{background:#EFF6FF;color:#1A3560;border-color:#BFDBFE}
+.fab-play:hover{background:#DBEAFE}
+.fab-ovr{background:#FFF7ED;color:#C2410C;border-color:#FED7AA}
+.fab-ovr:hover{background:#FFEDD5}
+
+/* Summary score cards */
+.sum3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.sc{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:4px;padding:8px 10px;text-align:center}
+.sc-n{font-size:22px;font-weight:800;margin-bottom:2px}
+.sc-l{font-size:11px;color:#64748B}
+.sc-s{font-size:11px;font-weight:600;margin-top:2px}
+
+/* Interpretation block */
+.interp{
+  background:#FEF2F2;border:1px solid #FECACA;border-radius:4px;
+  padding:10px 12px;margin-top:8px;
+}
+.interp-head{font-size:12px;font-weight:700;color:#991B1B;margin-bottom:4px;display:flex;align-items:center;gap:5px}
+.interp-body{font-size:12px;color:#7F1D1D;line-height:1.6}
+
+/* ─────── TAB 2: ITEM REVIEW ─────── */
+.dom-sec{margin-bottom:10px}
+.dom-hdr{
+  display:flex;align-items:center;gap:8px;padding:7px 12px;
+  background:#1A3560;border-radius:4px 4px 0 0;color:#fff;
+}
+.dh-name{font-size:12px;font-weight:700}
+.dh-score{margin-left:auto;font-size:11px;background:rgba(255,255,255,.18);padding:2px 8px;border-radius:10px}
+.dh-note{font-size:10px;opacity:.7}
+
+.irow{
+  background:#fff;border:1px solid #E2E8F0;border-top:none;
+  padding:8px 12px;display:flex;align-items:flex-start;gap:10px;
+}
+.irow:last-child{border-radius:0 0 4px 4px}
+.irow.flagged{background:#FFFBEB;border-left:3px solid #F59E0B}
+.irow.ok{background:#fff}
+.irow.overridden{background:#F0FDF4;border-left:3px solid #22C55E}
+.i-num{width:20px;font-size:11px;color:#94A3B8;text-align:right;flex-shrink:0;padding-top:2px;font-weight:500}
+.i-body{flex:1;min-width:0}
+.i-q{font-size:12px;font-weight:700;color:#1E293B;margin-bottom:2px;display:flex;align-items:center;gap:5px}
+.i-tscript{
+  font-size:11px;color:#475569;background:#F8FAFC;border:1px solid #E8EDF4;
+  border-radius:3px;padding:4px 8px;margin:4px 0;line-height:1.55;font-style:italic;
+}
+.i-ainote{font-size:11px;color:#64748B;margin-bottom:4px}
+.i-acts{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.iab{padding:2px 8px;border-radius:3px;font-size:11px;cursor:pointer;font-family:inherit;border:1px solid;transition:.12s;white-space:nowrap}
+.iab-play{background:#EFF6FF;color:#1A3560;border-color:#BFDBFE}
+.iab-play:hover{background:#DBEAFE}
+.iab-ovr{background:#FFF7ED;color:#C2410C;border-color:#FED7AA}
+.iab-ovr:hover{background:#FFEDD5}
+.iab-ok{background:#F0FDF4;color:#065F46;border-color:#A7F3D0}
+.i-right{display:flex;flex-direction:column;align-items:center;gap:4px;flex-shrink:0;width:72px}
+.i-score-num{font-size:18px;font-weight:800;color:#1E293B}
+.i-score-max{font-size:11px;color:#94A3B8;margin-top:-4px}
+.flag-tag{font-size:10px;padding:1px 5px;border-radius:2px;background:#FEF3C7;color:#92400E;border:1px solid #FDE68A}
+.ovr-tag{font-size:10px;padding:1px 5px;border-radius:2px;background:#DCFCE7;color:#166534;border:1px solid #A7F3D0}
+.i-score-strike{font-size:13px;font-weight:700;text-decoration:line-through;color:#EF4444}
+.i-score-new{font-size:18px;font-weight:800;color:#22C55E}
+
+/* ─────── TAB 3: REPORT ─────── */
+.rep-layout{display:grid;grid-template-columns:1fr 270px;gap:12px}
+.rep-sec{margin-bottom:10px}
+.rep-lbl{font-size:12px;font-weight:700;color:#334155;margin-bottom:4px}
+.rep-ta{width:100%;border:1px solid #E2E8F0;border-radius:3px;padding:6px 9px;font-size:12px;font-family:inherit;resize:vertical;color:#1E293B;line-height:1.55;background:#FAFAFA;outline:none}
+.rep-ta:focus{border-color:#93C5FD;background:#fff}
+.rep-in{width:100%;border:1px solid #E2E8F0;border-radius:3px;padding:5px 9px;font-size:12px;font-family:inherit;color:#1E293B;background:#FAFAFA;outline:none}
+.rep-in:focus{border-color:#93C5FD;background:#fff}
+.rep-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.rep-row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px}
+.rep-group{margin-bottom:10px}
+.rep-group-title{font-size:11px;font-weight:700;color:#94A3B8;text-transform:uppercase;letter-spacing:.5px;margin-bottom:5px;padding-bottom:4px;border-bottom:1px solid #F1F5F9}
+
+/* Score summary in report */
+.rep-score-row{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid #F1F5F9;font-size:12px}
+.rep-score-row:last-child{border-bottom:none}
+.rsr-dom{flex:1;color:#475569}
+.rsr-sc{font-weight:700;color:#1E293B}
+.rsr-bar{flex:1;height:8px;background:#F1F5F9;border-radius:4px;overflow:hidden}
+.rsr-fill{height:100%;border-radius:4px}
+
+/* Sign section */
+.sign-box{
+  background:#F8FAFC;border:1px solid #E2E8F0;border-radius:4px;
+  padding:12px;display:flex;flex-direction:column;gap:8px;
+}
+.sign-field-box{
+  height:70px;border:1px dashed #CBD5E1;border-radius:4px;
+  display:flex;align-items:center;justify-content:center;
+  color:#94A3B8;font-size:11px;cursor:pointer;background:#fff;
+}
+.sign-field-box:hover{background:#F8FAFC;border-color:#93C5FD}
+
+/* Ref table */
+.ref-tbl{width:100%;border-collapse:collapse;font-size:11px}
+.ref-tbl th,.ref-tbl td{padding:5px 8px;border:1px solid #E2E8F0;text-align:left}
+.ref-tbl th{background:#F1F5F9;font-weight:700;color:#475569}
+
+/* ─── ACTION BAR ─── */
+.abar{display:flex;align-items:center;gap:6px;padding:7px 12px;background:#fff;border-top:1px solid #E2E8F0;flex-shrink:0}
+.btn{padding:5px 14px;border-radius:3px;font-size:12px;cursor:pointer;font-family:inherit;border:1px solid;transition:.12s;white-space:nowrap}
+.bp{background:#1A3560;color:#fff;border-color:#1A3560}.bp:hover{background:#142A4E}
+.bs{background:#059669;color:#fff;border-color:#059669}.bs:hover{background:#047857}
+.bd{background:#fff;color:#374151;border-color:#D1D5DB}.bd:hover{background:#F9FAFB}
+.bw{background:#DC2626;color:#fff;border-color:#DC2626}.bw:hover{background:#B91C1C}
+.ml-a{margin-left:auto}
+
+/* ─── STATUS BAR ─── */
+.sbar{height:21px;background:#E2E8F0;border-top:1px solid #CBD5E1;display:flex;align-items:center;padding:0 12px;gap:14px;font-size:11px;color:#64748B;flex-shrink:0}
+.sdot{width:6px;height:6px;border-radius:50%}
+.sd-ok{background:#22C55E}.sd-warn{background:#EAB308}
+
+/* Scrollbar */
+::-webkit-scrollbar{width:5px}
+::-webkit-scrollbar-track{background:#f1f1f1}
+::-webkit-scrollbar-thumb{background:#CBD5E1;border-radius:3px}
+</style>
+</head>
+<body>
+
+<!-- HEADER -->
+<div class="hdr">
+  <div class="hdr-logo">
+    <div class="hdr-icon">脑</div>
+    <span>认知筛查审核平台 &nbsp;·&nbsp; MoCA v8.3 Mandarin</span>
+  </div>
+  <div class="hdr-sep"></div>
+  <div class="hdr-meta">
+    <span>神经认知评估中心</span>
+    <span>审核医生：李慧文 副主任医师</span>
+    <span>工号：N2024-0082</span>
+  </div>
+  <div class="hdr-r">
+    <span class="hdr-time" id="clk">2025-06-09 10:18:45</span>
+    <button class="hdr-btn">系统设置</button>
+    <button class="hdr-btn" style="background:rgba(255,100,100,.16);border-color:rgba(255,150,150,.4)">退出</button>
+  </div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+  <!-- SIDEBAR: Worklist -->
+  <div class="sb">
+    <div class="sb-hdr">
+      <div class="sb-title">待审核队列</div>
+      <div class="sb-sub">今日 8 例 &nbsp;·&nbsp; 待审 5 &nbsp;·&nbsp; 已签发 3</div>
+    </div>
+    <div class="sb-tabs">
+      <div class="sbt on">待审核 (5)</div>
+      <div class="sbt">已签发 (3)</div>
+      <div class="sbt">全部</div>
+    </div>
+    <div class="wl">
+      <div class="wi on">
+        <div class="wi-row1">
+          <div class="urgdot ud-o"></div>
+          <div class="wi-name">陈建华</div>
+          <span class="stg st-r">审核中</span>
+        </div>
+        <div class="wi-meta">男 &middot; 72岁 &middot; 神经内科转介 &middot; 08:45</div>
+        <div class="wi-row2">
+          <span class="spill sp-mo">19 / 30</span>
+          <span style="font-size:10px;color:#EA580C;font-weight:700">⚠ 中度异常 &nbsp;3项待核查</span>
+        </div>
+      </div>
+      <div class="wi">
+        <div class="wi-row1">
+          <div class="urgdot ud-r"></div>
+          <div class="wi-name">钱永志</div>
+          <span class="stg st-p">待审核</span>
+        </div>
+        <div class="wi-meta">男 &middot; 79岁 &middot; 记忆门诊 &middot; 09:10</div>
+        <div class="wi-row2">
+          <span class="spill sp-s">14 / 30</span>
+          <span style="font-size:10px;color:#DC2626;font-weight:700">‼ 重度异常 &nbsp;5项待核查</span>
+        </div>
+      </div>
+      <div class="wi">
+        <div class="wi-row1">
+          <div class="urgdot ud-y"></div>
+          <div class="wi-name">李秀英</div>
+          <span class="stg st-p">待审核</span>
+        </div>
+        <div class="wi-meta">女 &middot; 67岁 &middot; 全科门诊 &middot; 09:40</div>
+        <div class="wi-row2">
+          <span class="spill sp-m">23 / 30</span>
+          <span style="font-size:10px;color:#92400E">1项待核查</span>
+        </div>
+      </div>
+      <div class="wi">
+        <div class="wi-row1">
+          <div class="urgdot ud-o"></div>
+          <div class="wi-name">周小红</div>
+          <span class="stg st-p">待审核</span>
+        </div>
+        <div class="wi-meta">女 &middot; 58岁 &middot; 老年科 &middot; 10:05</div>
+        <div class="wi-row2">
+          <span class="spill sp-mo">21 / 30</span>
+          <span style="font-size:10px;color:#92400E">2项待核查</span>
+        </div>
+      </div>
+      <div class="wi">
+        <div class="wi-row1">
+          <div class="urgdot ud-y"></div>
+          <div class="wi-name">赵海燕</div>
+          <span class="stg st-p">待审核</span>
+        </div>
+        <div class="wi-meta">女 &middot; 64岁 &middot; 神经内科 &middot; 10:30</div>
+        <div class="wi-row2">
+          <span class="spill sp-m">24 / 30</span>
+          <span style="font-size:10px;color:#64748B">全部通过</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- CONTENT -->
+  <div class="ca">
+
+    <!-- PATIENT BAR -->
+    <div class="pbar">
+      <div class="pb-top">
+        <span class="p-name">陈建华</span>
+        <span style="font-size:11px;padding:2px 5px;border-radius:2px;background:#DBEAFE;color:#1E40AF;border:1px solid #BFDBFE;margin-left:6px">男</span>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">年龄</span><span class="ifl-v">72岁</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">筛查编号</span><span class="ifl-v">MCA250609-0031</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">转介科室</span><span class="ifl-v">神经内科</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">转介医生</span><span class="ifl-v">王主任</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">受教育年限</span><span class="ifl-v">9年（初中）</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">筛查时间</span><span class="ifl-v">2025-06-09 08:45</span></div>
+        <div class="score-hero">
+          <div>
+            <div style="font-size:11px;color:#94A3B8;margin-bottom:1px">AI 总分</div>
+            <div style="display:flex;align-items:baseline;gap:2px">
+              <span class="sh-num">19</span>
+              <span class="sh-denom">/ 30</span>
+            </div>
+          </div>
+          <div class="sh-pipe"></div>
+          <div class="sh-info">
+            <span class="sh-risk">疑似中度认知障碍</span>
+            <span class="sh-cutoff">正常切分值 ≥ 26（教育年限修正后）</span>
+          </div>
+        </div>
+      </div>
+      <div class="pb-bot">
+        <div class="ifl"><span class="ifl-l">主诉</span><span class="ifl-v">家属反映近1年记忆力明显下降，反复忘事，找东西困难</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">既往史</span><span class="ifl-v">高血压10年、2型糖尿病5年</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">AI置信度</span><span class="ifl-v" style="color:#EAB308;font-weight:700">⚡ 中等（含3项低置信度条目）</span></div>
+        <div class="vb"></div>
+        <div class="ifl"><span class="ifl-l">完成时长</span><span class="ifl-v">12分34秒</span></div>
+      </div>
+    </div>
+
+    <!-- TAB NAV -->
+    <div class="tnav">
+      <div class="ti on" onclick="switchTab('ov',this)">评分概览</div>
+      <div class="ti" onclick="switchTab('items',this)">
+        逐项核查
+        <span class="ti-n">3</span>
+      </div>
+      <div class="ti" onclick="switchTab('rep',this)">报告签发</div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:6px;padding:0 4px">
+        <span style="font-size:11px;color:#94A3B8">上一例</span>
+        <button class="hdr-btn" style="color:#1A3560;border-color:#BFDBFE;background:#EFF6FF;padding:3px 10px">← 上一例</button>
+        <button class="hdr-btn" style="color:#1A3560;border-color:#BFDBFE;background:#EFF6FF;padding:3px 10px">下一例 →</button>
+      </div>
+    </div>
+
+    <!-- ══════════ TAB 1: OVERVIEW ══════════ -->
+    <div class="tc" id="t-ov">
+      <div class="ov">
+        <!-- LEFT: Radar + Domain bars -->
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>各认知域得分雷达图</div>
+            <div class="cb" style="padding:6px 6px 10px">
+              <div class="radar-wrap">
+                <!-- SVG Radar Chart: 7 domains, center=(150,150), R=100 -->
+                <svg viewBox="0 0 300 300" width="256" height="256" xmlns="http://www.w3.org/2000/svg">
+                  <!-- Grid polygons -->
+                  <polygon points="150,125 170,135 174,156 161,173 139,173 126,156 131,135" fill="#EEF2F7" stroke="#CBD5E1" stroke-width="0.8" fill-opacity="0.8"/>
+                  <polygon points="150,100 189,119 199,161 172,195 129,195 102,161 111,119" fill="none" stroke="#CBD5E1" stroke-width="0.8"/>
+                  <polygon points="150,75 209,104 223,167 182,218 118,218 77,167 92,104" fill="none" stroke="#CBD5E1" stroke-width="0.8"/>
+                  <polygon points="150,50 228,88 247,172 193,240 107,240 53,172 72,88" fill="none" stroke="#CBD5E1" stroke-width="0.8"/>
+                  <!-- Axis lines -->
+                  <line x1="150" y1="150" x2="150" y2="50" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="228" y2="88" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="247" y2="172" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="193" y2="240" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="107" y2="240" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="53" y2="172" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <line x1="150" y1="150" x2="72" y2="88" stroke="#E2E8F0" stroke-width="0.8"/>
+                  <!-- Score polygon: 视空间0.6, 命名0.667, 注意0.667, 语言0.667, 抽象0.5, 延迟回忆0.4, 定向力0.833 -->
+                  <polygon points="150,90 202,109 215,165 179,210 129,195 111,159 85,98"
+                    fill="rgba(239,68,68,0.18)" stroke="#EF4444" stroke-width="2" stroke-linejoin="round"/>
+                  <!-- Score dots -->
+                  <circle cx="150" cy="90" r="3.5" fill="#EF4444"/>
+                  <circle cx="202" cy="109" r="3.5" fill="#EF4444"/>
+                  <circle cx="215" cy="165" r="3.5" fill="#EF4444"/>
+                  <circle cx="179" cy="210" r="3.5" fill="#EF4444"/>
+                  <circle cx="129" cy="195" r="3.5" fill="#EF4444"/>
+                  <circle cx="111" cy="159" r="3.5" fill="#EF4444"/>
+                  <circle cx="85" cy="98" r="3.5" fill="#EF4444"/>
+                  <!-- Labels -->
+                  <text x="150" y="38" text-anchor="middle" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">视空间/执行</text>
+                  <text x="150" y="48" text-anchor="middle" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">3/5</text>
+                  <text x="240" y="82" text-anchor="start" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">命名</text>
+                  <text x="240" y="91" text-anchor="start" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">2/3</text>
+                  <text x="257" y="167" text-anchor="start" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">注意</text>
+                  <text x="257" y="177" text-anchor="start" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">4/6</text>
+                  <text x="193" y="258" text-anchor="middle" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">语言</text>
+                  <text x="193" y="268" text-anchor="middle" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">2/3</text>
+                  <text x="100" y="258" text-anchor="middle" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">抽象</text>
+                  <text x="100" y="268" text-anchor="middle" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">1/2</text>
+                  <text x="44" y="167" text-anchor="end" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">延迟回忆</text>
+                  <text x="44" y="177" text-anchor="end" font-size="8.5" fill="#EF4444" font-weight="bold" font-family="Microsoft YaHei,sans-serif">2/5 ↓</text>
+                  <text x="62" y="82" text-anchor="end" font-size="9.5" fill="#475569" font-family="Microsoft YaHei,sans-serif">定向力</text>
+                  <text x="62" y="92" text-anchor="end" font-size="8.5" fill="#94A3B8" font-family="Microsoft YaHei,sans-serif">5/6</text>
+                  <!-- Center dot -->
+                  <circle cx="150" cy="150" r="2.5" fill="#94A3B8"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <!-- Domain score bars -->
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>各认知域得分明细</div>
+            <div class="cb">
+              <div class="dom-row">
+                <div class="dom-lbl">视空间/执行</div>
+                <div class="dom-bg"><div class="dom-fill fill-y" style="width:60%"></div></div>
+                <div class="dom-num" style="color:#EAB308">3/5</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl">命名</div>
+                <div class="dom-bg"><div class="dom-fill fill-y" style="width:67%"></div></div>
+                <div class="dom-num" style="color:#EAB308">2/3</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl">注意力/计算</div>
+                <div class="dom-bg"><div class="dom-fill fill-y" style="width:67%"></div></div>
+                <div class="dom-num" style="color:#EAB308">4/6</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl">语言</div>
+                <div class="dom-bg"><div class="dom-fill fill-y" style="width:67%"></div></div>
+                <div class="dom-num" style="color:#EAB308">2/3</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl">抽象思维</div>
+                <div class="dom-bg"><div class="dom-fill fill-o" style="width:50%"></div></div>
+                <div class="dom-num" style="color:#F97316">1/2</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl" style="color:#DC2626;font-weight:700">延迟回忆 ↓</div>
+                <div class="dom-bg"><div class="dom-fill fill-r" style="width:40%"></div></div>
+                <div class="dom-num" style="color:#DC2626;font-weight:700">2/5</div>
+              </div>
+              <div class="dom-row">
+                <div class="dom-lbl">定向力</div>
+                <div class="dom-bg"><div class="dom-fill fill-g" style="width:83%"></div></div>
+                <div class="dom-num" style="color:#10B981">5/6</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- RIGHT: Flags + Interpretation -->
+        <div style="display:flex;flex-direction:column;gap:12px">
+
+          <!-- Score summary 3-grid -->
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>评分摘要</div>
+            <div class="cb">
+              <div class="sum3">
+                <div class="sc">
+                  <div class="sc-n" style="color:#DC2626">19</div>
+                  <div class="sc-l">AI总分 / 30</div>
+                  <div class="sc-s" style="color:#DC2626">中度异常</div>
+                </div>
+                <div class="sc">
+                  <div class="sc-n" style="color:#1A3560">3</div>
+                  <div class="sc-l">低置信度条目</div>
+                  <div class="sc-s" style="color:#F59E0B">⚠ 需人工核查</div>
+                </div>
+                <div class="sc">
+                  <div class="sc-n" style="color:#10B981">4</div>
+                  <div class="sc-l">最弱域：延迟回忆</div>
+                  <div class="sc-s" style="color:#EF4444">40% 得分率</div>
+                </div>
+              </div>
+              <div class="interp">
+                <div class="interp-head">
+                  🧠 AI 初步解读
+                </div>
+                <div class="interp-body">
+                  该患者各认知域均有不同程度下降，以<b>延迟回忆（2/5）</b>和<b>抽象思维（1/2）</b>最为突出。
+                  结合受教育年限（9年，初中）修正后切分值 ≥26，当前得分 19 分，显著低于截断值。
+                  注意力/计算域中 Serial 7s 得分仅 1/3，提示执行功能亦受累。
+                  <br><br>综合判断：<b>疑似轻-中度认知障碍，建议进一步神经心理评估及影像学检查。</b>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Flagged items -->
+          <div class="card">
+            <div class="ch" style="background:#FFFBEB;border-bottom-color:#FDE68A">
+              <div class="ch-dot" style="background:#F59E0B"></div>
+              <span style="color:#92400E">待核查条目（AI 置信度较低）</span>
+              <span style="margin-left:auto;font-size:10px;color:#A16207;font-weight:400">共 3 项 &nbsp;·&nbsp; 点击播放录音验证</span>
+            </div>
+            <div class="cb">
+              <div class="fl">
+                <!-- Flag 1 -->
+                <div class="fi">
+                  <div class="fi-top">
+                    <span class="fi-icon">⚠</span>
+                    <span class="fi-title">连续减7 — 第3步（注意力）</span>
+                    <span class="conf-badge cb-l">低置信 61%</span>
+                  </div>
+                  <div class="fi-transcript">
+                    患者应答转写：「一百… 九十三… 八十六… 呃… 七十… 嗯七十二？」
+                  </div>
+                  <div class="fi-note">AI 注意：第3步「79」应答模糊，识别结果不确定。转写置信度 61%，建议人工聆听确认是否为 "seventy-two" 或 "seventy-nine"。</div>
+                  <div class="fi-actions">
+                    <button class="fab fab-play">▶ 播放原音 (0:08)</button>
+                    <button class="fab fab-ovr">✎ 人工修改分数</button>
+                  </div>
+                </div>
+                <!-- Flag 2 -->
+                <div class="fi">
+                  <div class="fi-top">
+                    <span class="fi-icon">⚠</span>
+                    <span class="fi-title">延迟回忆 — 词语3「丝绒」（延迟回忆）</span>
+                    <span class="conf-badge cb-l">低置信 67%</span>
+                  </div>
+                  <div class="fi-transcript">
+                    患者应答转写：「天鹅绒… 还是丝绒？我不记得了」
+                  </div>
+                  <div class="fi-note">AI 注意：识别到"天鹅绒"与目标词"丝绒"语义相近但不一致。按MoCA评分标准，此处是否计分存疑，建议人工判断。</div>
+                  <div class="fi-actions">
+                    <button class="fab fab-play">▶ 播放原音 (0:12)</button>
+                    <button class="fab fab-ovr">✎ 人工修改分数</button>
+                  </div>
+                </div>
+                <!-- Flag 3 -->
+                <div class="fi">
+                  <div class="fi-top">
+                    <span class="fi-icon">⚠</span>
+                    <span class="fi-title">相似性第2题 — 手表/尺子（抽象思维）</span>
+                    <span class="conf-badge cb-m">中置信 73%</span>
+                  </div>
+                  <div class="fi-transcript">
+                    患者应答转写：「都是… 工具… 用来量的」
+                  </div>
+                  <div class="fi-note">AI 注意：应答较短且模糊，"工具"属于具体类别，"测量工具"才是正确答案。AI判定为0分，但需医生确认语音是否完整。</div>
+                  <div class="fi-actions">
+                    <button class="fab fab-play">▶ 播放原音 (0:06)</button>
+                    <button class="fab fab-ovr">✎ 人工修改分数</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════ TAB 2: ITEM REVIEW ══════════ -->
+    <div class="tc" id="t-items" style="display:none">
+
+      <!-- 命名 Domain -->
+      <div class="dom-sec">
+        <div class="dom-hdr">
+          <span class="dh-name">命名</span>
+          <span class="dh-note">Naming</span>
+          <span class="dh-score">2 / 3 分</span>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">1</div>
+          <div class="i-body">
+            <div class="i-q">识别动物图片 — 狮子</div>
+            <div class="i-tscript">「狮子」</div>
+            <div class="i-ainote">AI：应答正确，置信度 98%</div>
+            <div class="i-acts">
+              <button class="iab iab-play">▶ 播放 (0:03)</button>
+            </div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div>
+            <div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 98%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">2</div>
+          <div class="i-body">
+            <div class="i-q">识别动物图片 — 犀牛</div>
+            <div class="i-tscript">「那个… 大象？不对，是犀牛」</div>
+            <div class="i-ainote">AI：最终应答"犀牛"正确，置信度 91%</div>
+            <div class="i-acts">
+              <button class="iab iab-play">▶ 播放 (0:07)</button>
+            </div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div>
+            <div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 91%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">3</div>
+          <div class="i-body">
+            <div class="i-q">识别动物图片 — 骆驼/单峰驼</div>
+            <div class="i-tscript">「马… 骆驼」</div>
+            <div class="i-ainote">AI：第一次回答错误，第二次修正为"骆驼"，按规则不计分</div>
+            <div class="i-acts">
+              <button class="iab iab-play">▶ 播放 (0:05)</button>
+              <span style="font-size:11px;color:#94A3B8">（首答错误，已扣分）</span>
+            </div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EF4444">0</div>
+            <div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 89%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 注意力/计算 Domain -->
+      <div class="dom-sec">
+        <div class="dom-hdr" style="background:#1E40AF">
+          <span class="dh-name">注意力 / 计算</span>
+          <span class="dh-note">Attention</span>
+          <span class="dh-score">4 / 6 分</span>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">4</div>
+          <div class="i-body">
+            <div class="i-q">顺向背数 — 2-1-8-5-4</div>
+            <div class="i-tscript">「2 1 8 5 4」</div>
+            <div class="i-ainote">AI：全部正确，置信度 97%</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:09)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 97%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">5</div>
+          <div class="i-body">
+            <div class="i-q">逆向背数 — 7-4-2</div>
+            <div class="i-tscript">「2 4 7」</div>
+            <div class="i-ainote">AI：全部正确，置信度 96%</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:06)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 96%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">6</div>
+          <div class="i-body">
+            <div class="i-q">注意力 — 听"甲"拍掌（字母序列）</div>
+            <div class="i-tscript">（共检测到 2 次误拍，1 次漏拍）</div>
+            <div class="i-ainote">AI：错误次数 ≤ 1 才得分，此处识别到 2 次误拍，判 0 分</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:45)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EF4444">0</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 84%</span>
+          </div>
+        </div>
+        <div class="irow flagged">
+          <div class="i-num">7</div>
+          <div class="i-body">
+            <div class="i-q">连续减7 — 100, 93, 86, 79, 72
+              <span class="flag-tag">⚠ 待核查</span>
+            </div>
+            <div class="i-tscript">「一百… 九十三… 八十六… 呃… 七十… 嗯七十二？」</div>
+            <div class="i-ainote">AI：第3步(79)应答模糊，AI识别为"七十"。第4步(72)按语音识别为"七十二"，疑似跳步。AI判2/3分，但第3步置信度仅61%。</div>
+            <div class="i-acts">
+              <button class="iab iab-play">▶ 播放原音 (0:18)</button>
+              <button class="iab iab-ovr">✎ 修改分数</button>
+            </div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EAB308">2</div><div class="i-score-max">满分 3</div>
+            <span class="conf-badge cb-l">低置信 61%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 延迟回忆 Domain (most critical) -->
+      <div class="dom-sec">
+        <div class="dom-hdr" style="background:#991B1B">
+          <span class="dh-name">延迟回忆</span>
+          <span class="dh-note">Delayed Recall — 最弱域</span>
+          <span class="dh-score">2 / 5 分</span>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">8</div>
+          <div class="i-body">
+            <div class="i-q">自由回忆 — 词语1「面孔」</div>
+            <div class="i-tscript">「面孔」</div>
+            <div class="i-ainote">AI：自由回忆正确，无需提示。MIS = 0（无提示得分）</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:04)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 97%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">9</div>
+          <div class="i-body">
+            <div class="i-q">提示回忆 — 词语2「教堂」（类别提示：建筑物）</div>
+            <div class="i-tscript">（自由回忆：无应答 → 类别提示后：「教堂」）</div>
+            <div class="i-ainote">AI：需要类别提示后方能回忆，扣0.5分（MIS记为类别提示得分）。此处按0分计入MoCA总分。</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:19)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EF4444">0</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 93%</span>
+          </div>
+        </div>
+        <div class="irow flagged">
+          <div class="i-num">10</div>
+          <div class="i-body">
+            <div class="i-q">提示回忆 — 词语3「丝绒」（类别提示：布料）
+              <span class="flag-tag">⚠ 待核查</span>
+            </div>
+            <div class="i-tscript">「天鹅绒… 还是丝绒？我不记得了」</div>
+            <div class="i-ainote">AI：识别到"天鹅绒"，语义相近但非目标词"丝绒"。在类别提示（布料）后未能准确回忆，AI判0分。建议医生确认是否接受"天鹅绒"为正确。</div>
+            <div class="i-acts">
+              <button class="iab iab-play">▶ 播放原音 (0:12)</button>
+              <button class="iab iab-ovr">✎ 修改分数</button>
+            </div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EF4444">0</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-l">低置信 67%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">11</div>
+          <div class="i-body">
+            <div class="i-q">多选提示 — 词语4「菊花」（多选：百合/菊花/玫瑰）</div>
+            <div class="i-tscript">（自由及类别提示均失败 → 多项选择：「菊花」）</div>
+            <div class="i-ainote">AI：需要多选提示，按MIS评分规则不计入MoCA总分（提示依赖度高）。</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:24)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num" style="color:#EF4444">0</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 92%</span>
+          </div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">12</div>
+          <div class="i-body">
+            <div class="i-q">自由回忆 — 词语5「诚实」</div>
+            <div class="i-tscript">「诚实」</div>
+            <div class="i-ainote">AI：自由回忆正确。MIS = 0（无提示得分）</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:03)</button></div>
+          </div>
+          <div class="i-right">
+            <div class="i-score-num">1</div><div class="i-score-max">满分 1</div>
+            <span class="conf-badge cb-h">高置信 99%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 定向力 Domain -->
+      <div class="dom-sec">
+        <div class="dom-hdr" style="background:#065F46">
+          <span class="dh-name">定向力</span>
+          <span class="dh-note">Orientation — 最强域</span>
+          <span class="dh-score">5 / 6 分</span>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">13</div>
+          <div class="i-body">
+            <div class="i-q">今天是哪年？</div>
+            <div class="i-tscript">「2025年」</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:03)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num">1</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">99%</span></div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">14</div>
+          <div class="i-body">
+            <div class="i-q">今天是几月？</div>
+            <div class="i-tscript">「六月」</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:02)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num">1</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">99%</span></div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">15</div>
+          <div class="i-body">
+            <div class="i-q">今天是几号？</div>
+            <div class="i-tscript">「8号… 还是9号」（测试时间：6月9日）</div>
+            <div class="i-ainote">AI：检测到不确定应答，判为不正确（未明确答出9日）</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:05)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num" style="color:#EF4444">0</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">88%</span></div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">16</div>
+          <div class="i-body">
+            <div class="i-q">今天是星期几？</div>
+            <div class="i-tscript">「星期一」</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:03)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num">1</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">98%</span></div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">17</div>
+          <div class="i-body">
+            <div class="i-q">现在在什么地方？</div>
+            <div class="i-tscript">「医院」</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:03)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num">1</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">99%</span></div>
+        </div>
+        <div class="irow ok">
+          <div class="i-num">18</div>
+          <div class="i-body">
+            <div class="i-q">这里是哪个城市？</div>
+            <div class="i-tscript">「海口」</div>
+            <div class="i-acts"><button class="iab iab-play">▶ 播放 (0:03)</button></div>
+          </div>
+          <div class="i-right"><div class="i-score-num">1</div><div class="i-score-max">满分 1</div><span class="conf-badge cb-h">99%</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ══════════ TAB 3: REPORT ══════════ -->
+    <div class="tc" id="t-rep" style="display:none">
+      <div class="rep-layout">
+        <!-- Left: Report Form -->
+        <div>
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>认知筛查报告 — 结构化模板</div>
+            <div class="cb">
+
+              <div class="rep-group-title">患者基本信息</div>
+              <div class="rep-row3">
+                <div class="rep-sec"><div class="rep-lbl">姓名</div><input class="rep-in" value="陈建华"></div>
+                <div class="rep-sec"><div class="rep-lbl">性别 / 年龄</div><input class="rep-in" value="男 / 72岁"></div>
+                <div class="rep-sec"><div class="rep-lbl">受教育年限</div><input class="rep-in" value="9年（初中）"></div>
+              </div>
+              <div class="rep-row2">
+                <div class="rep-sec"><div class="rep-lbl">筛查编号</div><input class="rep-in" value="MCA250609-0031"></div>
+                <div class="rep-sec"><div class="rep-lbl">筛查日期</div><input class="rep-in" type="date" value="2025-06-09"></div>
+              </div>
+
+              <div class="rep-group-title" style="margin-top:10px">评分结果</div>
+              <div class="rep-row2" style="margin-bottom:10px">
+                <div class="rep-sec">
+                  <div class="rep-lbl">MoCA 总分（AI）</div>
+                  <input class="rep-in" value="19 / 30" style="font-weight:700;color:#DC2626">
+                </div>
+                <div class="rep-sec">
+                  <div class="rep-lbl">医生核查后总分</div>
+                  <input class="rep-in" value="19 / 30" style="font-weight:700;color:#059669">
+                </div>
+              </div>
+
+              <div class="rep-group-title">临床描述</div>
+              <div class="rep-sec">
+                <div class="rep-lbl">主要发现（各域描述）</div>
+                <textarea class="rep-ta" rows="5">该患者 MoCA 总分 19/30，低于教育年限修正后切分值（9年教育，切分值≥26）。各认知域评估结果如下：
+
+【延迟回忆】2/5 分，为最弱域。5个目标词中仅自由回忆2个，另有1个需类别提示，1个需多选提示，提示依赖程度高，提示记忆损害明显。
+
+【注意力/计算】4/6 分。连续减7有误，注意力维持能力下降，顺逆背数尚可。
+
+【抽象思维】1/2 分。第2题（手表/尺子）回答"工具"，较为具体，提示概念形成能力下降。</textarea>
+              </div>
+
+              <div class="rep-sec" style="margin-top:8px">
+                <div class="rep-lbl">印象与诊断意见</div>
+                <textarea class="rep-ta" rows="3">认知测评提示存在多认知域损害，尤以记忆（延迟回忆）及执行功能（注意力/计算）受累为主，符合轻-中度认知障碍（MCI）的神经心理学表现模式，不排除早期阿尔茨海默病的可能性。</textarea>
+              </div>
+
+              <div class="rep-sec" style="margin-top:8px">
+                <div class="rep-lbl">建议</div>
+                <textarea class="rep-ta" rows="3">1. 建议转诊至记忆门诊，行全套神经心理评估（MMSE、CDR、ADL等）。
+2. 建议完善头颅MRI（海马体积测量及白质病变评估）及相关血液检查（甲状腺功能、B12、叶酸）。
+3. 3个月后复查MoCA，追踪认知功能变化趋势。</textarea>
+              </div>
+
+              <div class="rep-sec" style="margin-top:8px">
+                <div class="rep-lbl">AI核查说明（可选）</div>
+                <textarea class="rep-ta" rows="2">人工复核了3项低置信度条目（连续减7第3步、延迟回忆"丝绒"、抽象第2题），核查后维持AI原始评分。</textarea>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Summary + Sign -->
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>评分速览</div>
+            <div class="cb" style="padding:8px 10px">
+              <div class="rep-score-row">
+                <span class="rsr-dom">视空间/执行</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-y" style="width:60%"></div></div>
+                <span class="rsr-sc">3/5</span>
+              </div>
+              <div class="rep-score-row">
+                <span class="rsr-dom">命名</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-y" style="width:67%"></div></div>
+                <span class="rsr-sc">2/3</span>
+              </div>
+              <div class="rep-score-row">
+                <span class="rsr-dom">注意力/计算</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-y" style="width:67%"></div></div>
+                <span class="rsr-sc">4/6</span>
+              </div>
+              <div class="rep-score-row">
+                <span class="rsr-dom">语言</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-y" style="width:67%"></div></div>
+                <span class="rsr-sc">2/3</span>
+              </div>
+              <div class="rep-score-row">
+                <span class="rsr-dom">抽象思维</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-o" style="width:50%"></div></div>
+                <span class="rsr-sc">1/2</span>
+              </div>
+              <div class="rep-score-row" style="background:#FFF5F5;border-radius:3px">
+                <span class="rsr-dom" style="color:#DC2626;font-weight:700">延迟回忆 ↓</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-r" style="width:40%"></div></div>
+                <span class="rsr-sc" style="color:#DC2626;font-weight:700">2/5</span>
+              </div>
+              <div class="rep-score-row">
+                <span class="rsr-dom">定向力</span>
+                <div class="rsr-bar"><div class="rsr-fill fill-g" style="width:83%"></div></div>
+                <span class="rsr-sc">5/6</span>
+              </div>
+              <div style="margin-top:8px;padding:8px;background:#FEF2F2;border-radius:4px;text-align:center">
+                <div style="font-size:22px;font-weight:800;color:#DC2626">19 / 30</div>
+                <div style="font-size:11px;color:#DC2626;font-weight:700">疑似中度认知障碍</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="ch"><div class="ch-dot"></div>MoCA 评分参考</div>
+            <div class="cb" style="padding:8px 10px">
+              <table class="ref-tbl">
+                <thead><tr><th>总分区间</th><th>解读</th></tr></thead>
+                <tbody>
+                  <tr><td>26 – 30</td><td class="ref-norm">正常</td></tr>
+                  <tr><td>22 – 25</td><td class="ref-mild">轻度异常（MCI）</td></tr>
+                  <tr><td>18 – 21</td><td class="ref-mod">中度异常</td></tr>
+                  <tr><td>≤ 17</td><td class="ref-sev">重度异常（痴呆）</td></tr>
+                </tbody>
+              </table>
+              <div style="font-size:10px;color:#94A3B8;margin-top:6px">*受教育年限≤12年加1分修正</div>
+            </div>
+          </div>
+
+          <div class="sign-box">
+            <div style="font-size:12px;font-weight:700;color:#334155">审核签名</div>
+            <div>
+              <div class="rep-lbl" style="font-size:11px">医生签名</div>
+              <div class="sign-field-box">点击此处手写签名</div>
+            </div>
+            <div>
+              <div class="rep-lbl" style="font-size:11px">科室公章</div>
+              <div class="sign-field-box" style="height:55px">点击添加电子印章</div>
+            </div>
+            <div class="rep-row2" style="margin-bottom:0">
+              <div><div class="rep-lbl" style="font-size:11px">审核日期</div><input class="rep-in" type="date" value="2025-06-09"></div>
+              <div><div class="rep-lbl" style="font-size:11px">审核时间</div><input class="rep-in" value="10:22"></div>
+            </div>
+            <button class="btn bs" style="width:100%;justify-content:center;font-size:13px;font-weight:700;padding:7px">✔ 确认签发报告</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ACTION BAR -->
+    <div class="abar">
+      <button class="btn bp">💾 保存进度</button>
+      <button class="btn bd">🖨 打印报告</button>
+      <button class="btn bd">📤 发送给转介医生</button>
+      <button class="btn bd">📊 对比历史记录</button>
+      <div class="ml-a" style="display:flex;gap:6px;align-items:center">
+        <span style="font-size:11px;color:#94A3B8">3项待核查</span>
+        <button class="btn bw">⚡ 跳转至待核查条目</button>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- STATUS BAR -->
+<div class="sbar">
+  <div class="sdot sd-ok"></div>
+  <span>系统正常</span>
+  <span>|</span><span>MoCA 筛查平台 v2.1.0</span>
+  <span>|</span><span>审核医生：李慧文（N2024-0082）</span>
+  <span>|</span><span>ASR引擎：火山引擎 Auc-Turbo &nbsp;·&nbsp; 在线</span>
+  <span>|</span><span>当前案例：MCA250609-0031 &nbsp;·&nbsp; 待核查 3 项</span>
+  <span style="margin-left:auto;color:#22C55E">● 已自动保存 10:18</span>
+</div>
+
+<script>
+function pad(n){return String(n).padStart(2,'0')}
+function tick(){
+  const n=new Date();
+  document.getElementById('clk').textContent=
+    n.getFullYear()+'-'+pad(n.getMonth()+1)+'-'+pad(n.getDate())+
+    ' '+pad(n.getHours())+':'+pad(n.getMinutes())+':'+pad(n.getSeconds());
+}
+setInterval(tick,1000);tick();
+
+function switchTab(name,el){
+  ['ov','items','rep'].forEach(t=>{
+    document.getElementById('t-'+t).style.display='none';
+  });
+  document.querySelectorAll('.ti').forEach(t=>t.classList.remove('on'));
+  document.getElementById('t-'+name).style.display='block';
+  el.classList.add('on');
+}
+
+document.querySelectorAll('.sbt').forEach(t=>{
+  t.onclick=function(){
+    document.querySelectorAll('.sbt').forEach(x=>x.classList.remove('on'));
+    this.classList.add('on');
+  }
+});
+
+document.querySelectorAll('.wi').forEach(t=>{
+  t.onclick=function(){
+    document.querySelectorAll('.wi').forEach(x=>x.classList.remove('on'));
+    this.classList.add('on');
+  }
+});
+</script>
+</body>
+</html>

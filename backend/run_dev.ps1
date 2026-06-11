@@ -88,7 +88,7 @@ function Test-BackendDependencies {
     param([string]$PythonExe)
 
     try {
-        & $PythonExe -c "import fastapi, uvicorn, httpx, multipart, websockets" *> $null
+        & $PythonExe -c "import fastapi, uvicorn, httpx, multipart, websockets, sse_starlette" *> $null
         return $LASTEXITCODE -eq 0
     } catch {
         return $false

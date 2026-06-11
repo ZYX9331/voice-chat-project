@@ -65,6 +65,18 @@ TTS_SEGMENT_SOFT_WAIT_SEC = float(os.getenv("TTS_SEGMENT_SOFT_WAIT_SEC", "0.4"))
 
 MAX_HISTORY_ROUNDS = int(os.getenv("MAX_HISTORY_ROUNDS", "8"))
 
+_DEFAULT_ARK_OUTPUT_FORMAT_PROMPT = (
+    "你必须严格遵守以下输出规范。\n"
+    "1. 只输出本次响应需要的段落，按以下固定顺序，有内容才输出，无内容直接省略：\n"
+    "<patient_facing>...</patient_facing>\n"
+    "<system_facing>...</system_facing>\n"
+    "<report_facing>...</report_facing>\n"
+    "2. patient_facing：直接说给患者听的内容，用于 TTS 播报，语言自然简洁，使用简体中文。\n"
+    "3. system_facing：系统内部状态或标志位，患者不可见。\n"
+    "4. report_facing：仅用于报告的 JSON 数据，患者不可见，必须是合法 JSON。\n"
+    "5. 除以上三个段落外，不得输出任何多余内容。"
+).strip()
+
 _DEFAULT_ARK_SCREENING_PROMPT = (
     "你是认知筛查助手。请用温和、简洁、适合语音播报的中文回答。"
     "规则："
@@ -82,6 +94,11 @@ _DEFAULT_ARK_COMPANION_PROMPT = (
     "3）先回应情绪或需求，再给出简短建议或可执行的下一步；"
     "4）避免长篇大论，控制在易听懂的短段落内。"
 ).strip()
+
+ARK_OUTPUT_FORMAT_PROMPT = (
+    os.getenv("ARK_OUTPUT_FORMAT_PROMPT", _DEFAULT_ARK_OUTPUT_FORMAT_PROMPT).strip()
+    or _DEFAULT_ARK_OUTPUT_FORMAT_PROMPT
+)
 
 ARK_PROMPT_SCREENING = (
     os.getenv("ARK_PROMPT_SCREENING", _DEFAULT_ARK_SCREENING_PROMPT).strip()
@@ -107,6 +124,17 @@ AUC_RESOURCE_ID = (
     os.getenv("AUC_RESOURCE_ID", "volc.bigasr.auc_turbo").strip()
     or "volc.bigasr.auc_turbo"
 )
+
+SAUC_WS_URL = os.getenv(
+    "SAUC_WS_URL",
+    "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",
+).strip()
+SAUC_RESOURCE_ID = (
+    os.getenv("SAUC_RESOURCE_ID", "volc.seedasr.sauc.duration").strip()
+    or "volc.seedasr.sauc.duration"
+)
+SAUC_API_KEY = os.getenv("SAUC_API_KEY", "").strip()
+SAUC_CHUNK_MS = int(os.getenv("SAUC_CHUNK_MS", "200"))
 
 # =========================
 # 临时目录 / 数据目录

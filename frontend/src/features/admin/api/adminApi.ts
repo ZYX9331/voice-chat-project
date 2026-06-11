@@ -1,4 +1,5 @@
 import { API_BASE } from "@shared/config";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { FRONTEND_ONLY } from "@shared/devMode";
 import {
   mockFetchAdminSessionDetail,
@@ -117,7 +118,7 @@ function triggerUnauthorized(message: string): never {
 }
 
 function getAuthTokenOrThrow() {
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (!token) {
     return triggerUnauthorized("Not signed in. Please log in first.");
   }
@@ -268,6 +269,17 @@ export async function exportAdminAdAudioZip() {
     "/admin/ad-test/audio-export.zip",
     "export AD audio",
     "ad-audio-export.zip"
+  );
+}
+
+export async function exportAdminAdSessionAudioZip(sessionId: string) {
+  if (FRONTEND_ONLY) {
+    assertNotFrontendOnly("Frontend-only mode has no AD screening audio export.");
+  }
+  return adminZipRequest(
+    `/admin/ad-test/sessions/${encodeURIComponent(sessionId)}/audio-export.zip`,
+    "export AD session audio",
+    `ad-screening-audio-${sessionId}.zip`
   );
 }
 

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
-import { ArrowUp, Mic2 } from "lucide-react";
+import { ArrowUp, Mic } from "lucide-react";
 
 type ComposerProps = {
   status: string;
@@ -92,7 +92,7 @@ export default function Composer({
           {hasText || !voiceEnabled ? (
             <ArrowUp size={18} strokeWidth={2.4} />
           ) : (
-            <Mic2 size={18} strokeWidth={2.2} />
+            <Mic size={18} strokeWidth={2.35} />
           )}
         </button>
       </div>

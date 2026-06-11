@@ -1,80 +1,169 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import VoiceRecordButton from "@features/ad-test/components/VoiceRecordButton";
 import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
-import type { TestBattery, TestStage } from "@features/ad-test/types/adTest";
-import type { ChatMsg } from "@features/chat/types/chat";
-import ChatMessageList from "@features/chat/components/ChatMessageList";
+import type {
+  AdTestAudioReadyHandler,
+  TestBattery,
+  TestStage,
+} from "@features/ad-test/types/adTest";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import {
   MOCA_NAMING_ITEMS,
   MOCA_TOTAL_STAGES,
 } from "@features/ad-test/components/moca/mocaStageConfig";
+import {
+  subscribeTransientAudioStop,
+  stopTransientAudioPlayback,
+} from "@shared/audio/transientAudio";
+import { useMocaPromptFlowController } from "@features/ad-test/hooks/useMocaPromptFlowController";
+import { preheatAudioUrl } from "@shared/audio/preheatedAudio";
+
+const NAMING_ITEM_INITIAL_PROMPT_DELAY_MS = 400;
+const NAMING_ITEM_FOLLOWUP_PROMPT_DELAY_MS = 700;
 
 type MocaNamingStageProps = {
   battery: TestBattery;
   stage: TestStage;
-  messages: ChatMsg[];
   autoPlayAudioUrl: string;
   onAutoPlayHandled: () => void;
-  onAudioReady: (blob: Blob, options?: { shouldAdvanceStage?: boolean }) => void;
+  onAudioReady: AdTestAudioReadyHandler;
   onRecordingStateChange?: (state: {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
-  submissionAck?: number;
   disabled?: boolean;
 };
 
 export default function MocaNamingStage({
   battery,
   stage,
-  messages,
   autoPlayAudioUrl,
   onAutoPlayHandled,
   onAudioReady,
   onRecordingStateChange,
-  submissionAck = 0,
   disabled = false,
 }: MocaNamingStageProps) {
-  const endRef = useRef<HTMLDivElement | null>(null);
-  const [stageStartIndex] = useState(() => messages.length);
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [isWaitingNext, setIsWaitingNext] = useState(false);
-  const pendingMoveNextRef = useRef(false);
-  const pendingCompleteRef = useRef(false);
-  const lastAckRef = useRef(submissionAck);
-
-  const visibleMessages = messages.slice(stageStartIndex);
+  const [isPreparingPrompt, setIsPreparingPrompt] = useState(false);
+  const imagePromiseRef = useRef<Map<string, Promise<void>>>(new Map());
+  const playbackTokenRef = useRef(0);
   const currentItem = useMemo(() => MOCA_NAMING_ITEMS[currentIndex], [currentIndex]);
   const imageSrc = getAssessmentBankAssetUrl(battery, currentItem.assetPath);
 
+  const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
+    useMocaPromptFlowController();
+  const startFlowRef = useRef(startFlow);
+  startFlowRef.current = startFlow;
+
+  function ensurePreloadedImage(url: string) {
+    const existing = imagePromiseRef.current.get(url);
+    if (existing) return existing;
+
+    const pending = new Promise<void>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve();
+      image.onerror = () => reject(new Error(`Failed to preload naming image: ${url}`));
+      image.src = url;
+    });
+
+    imagePromiseRef.current.set(url, pending);
+    return pending;
+  }
+
+  // Preload all naming images on mount
   useEffect(() => {
-    if (submissionAck === lastAckRef.current) return;
-    lastAckRef.current = submissionAck;
-
-    if (pendingCompleteRef.current) {
-      pendingCompleteRef.current = false;
-      setIsWaitingNext(false);
-      return;
+    for (const item of MOCA_NAMING_ITEMS) {
+      void ensurePreloadedImage(
+        getAssessmentBankAssetUrl(battery, item.assetPath)
+      ).catch(() => {});
     }
+    return () => {
+      imagePromiseRef.current.clear();
+    };
+  }, [battery]);
 
-    if (!pendingMoveNextRef.current) return;
-    pendingMoveNextRef.current = false;
-    setCurrentIndex((value) => Math.min(value + 1, MOCA_NAMING_ITEMS.length - 1));
-    setIsWaitingNext(false);
-  }, [submissionAck]);
+  const onAutoPlayHandledRef = useRef(onAutoPlayHandled);
+  onAutoPlayHandledRef.current = onAutoPlayHandled;
 
-  function handleRecordingComplete(audioBlob: Blob) {
-    if (currentIndex >= MOCA_NAMING_ITEMS.length - 1) {
-      pendingCompleteRef.current = true;
-      onAudioReady(audioBlob, { shouldAdvanceStage: true });
-      setIsWaitingNext(true);
-      return;
+  // Consume autoPlayAudioUrl (stage intro handled by AdTestPage)
+  // Using ref to avoid re-running on every AdTestPage render
+  useEffect(() => {
+    if (!autoPlayAudioUrl.trim()) return;
+    onAutoPlayHandledRef.current();
+  }, [autoPlayAudioUrl]);
+
+  // Play naming item audio via exclusiveAudio when currentIndex or battery changes
+  useEffect(() => {
+    const audioUrl = getAssessmentBankAssetUrl(battery, currentItem.audioAssetName);
+    const playbackToken = ++playbackTokenRef.current;
+    let cancelled = false;
+    const promptDelayMs =
+      currentIndex === 0
+        ? NAMING_ITEM_INITIAL_PROMPT_DELAY_MS
+        : NAMING_ITEM_FOLLOWUP_PROMPT_DELAY_MS;
+
+    setIsPreparingPrompt(true);
+
+    void (async () => {
+      try {
+        await ensurePreloadedImage(imageSrc);
+        if (cancelled || playbackTokenRef.current !== playbackToken) return;
+        await preheatAudioUrl(audioUrl).catch(() => {});
+        if (cancelled || playbackTokenRef.current !== playbackToken) return;
+        setIsPreparingPrompt(false);
+
+        // Give the previous recording/playback pipeline more time to settle
+        // before short follow-up prompts like naming-2 start speaking.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, promptDelayMs);
+        });
+        if (cancelled || playbackTokenRef.current !== playbackToken) return;
+
+        startFlowRef.current(
+          [{ audioUrl }],
+          { autoStartRecordingOnEnd: true }
+        );
+      } catch (error) {
+        if (!cancelled) {
+          setIsPreparingPrompt(false);
+          console.warn("[NamingStage] preload failed:", error);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [battery, currentItem.audioAssetName, imageSrc]);
+
+  // Subscribe to transient audio stop (e.g., stage transition)
+  useEffect(
+    () =>
+      subscribeTransientAudioStop(() => {
+        playbackTokenRef.current += 1;
+        cancelFlow();
+        setIsPreparingPrompt(false);
+      }),
+    [cancelFlow]
+  );
+
+  async function handleRecordingComplete(audioBlob: Blob) {
+    const isLastItem = currentIndex >= MOCA_NAMING_ITEMS.length - 1;
+    stopTransientAudioPlayback();
+    playbackTokenRef.current += 1;
+    cancelFlow();
+    await onAudioReady(audioBlob, {
+      shouldAdvanceStage: isLastItem,
+      advanceImmediately: true,
+      _submissionMeta: {
+        order: currentIndex + 1,
+        itemLabel: currentItem.label,
+        stageKind: "moca_naming",
+      },
+    });
+    if (!isLastItem) {
+      setCurrentIndex((index) => index + 1);
     }
-
-    pendingMoveNextRef.current = true;
-    onAudioReady(audioBlob, { shouldAdvanceStage: false });
-    setIsWaitingNext(true);
   }
 
   return (
@@ -87,27 +176,24 @@ export default function MocaNamingStage({
         <VoiceRecordButton
           onRecordingComplete={handleRecordingComplete}
           onRecordingStateChange={onRecordingStateChange}
-          disabled={disabled || isWaitingNext}
+          disabled={disabled || isPreparingPrompt || isPromptBusy}
+          autoStopOnSilence={false}
+          autoStart
+          autoStartTrigger={autoStartCount}
+          variant="wechatTap"
         />
       }
     >
-      <div className="grid gap-5 lg:grid-cols-[1.1fr_minmax(0,0.9fr)]">
-        <div className="overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
-          <div className="flex h-[42vh] min-h-[18rem] items-center justify-center p-5">
-            <img src={imageSrc} alt={currentItem.label} className="h-full w-full object-contain" />
+      <div className="flex items-center justify-center">
+        <div className="w-full max-w-2xl overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
+          <div className="flex h-[min(50vh,calc(100vh-24rem))] min-h-[16rem] items-center justify-center p-5">
+            <img
+              key={imageSrc}
+              src={imageSrc}
+              alt={currentItem.label}
+              className="max-h-full max-w-full object-contain"
+            />
           </div>
-          <div className="border-t border-slate-200 bg-slate-50 px-5 py-3 text-sm font-medium text-slate-500">
-            图片 {currentIndex + 1} / {MOCA_NAMING_ITEMS.length}
-          </div>
-        </div>
-
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-[1.75rem] border border-slate-200 bg-slate-50">
-          <ChatMessageList
-            messages={visibleMessages}
-            autoPlayAudioUrl={autoPlayAudioUrl}
-            onAutoPlayHandled={onAutoPlayHandled}
-            endRef={endRef}
-          />
         </div>
       </div>
     </MocaStageFrame>

@@ -135,7 +135,7 @@ def _write_readme(export_dir: Path, summary: dict):
         "  normalized_audio/",
         "    wav16k_mono/<session_id>/<message_id>.wav",
         "",
-        "manifest.jsonl 瀛楁璇存槑:",
+        "manifest.jsonl 字段说明:",
         "  sample_id, session_id, message_id, audio_id, created_at, prompt_mode,",
         "  transcript_text, raw_audio_path, normalized_audio_path, session_title",
         "",

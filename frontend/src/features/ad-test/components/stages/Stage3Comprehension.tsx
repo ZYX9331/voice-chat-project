@@ -1,3 +1,4 @@
+import { getErrorMessage } from "@shared/errorUtils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   completeAdTestStage,
@@ -17,10 +18,6 @@ type Stage3ComprehensionProps = {
 };
 
 type Stage3Step = "forward" | "backward" | "vigilance" | "serial7";
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
 
 function speakDigits(digits: number[]) {
   if (typeof window === "undefined" || !("speechSynthesis" in window)) return;

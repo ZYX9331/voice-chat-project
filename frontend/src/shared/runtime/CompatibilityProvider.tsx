@@ -1,4 +1,4 @@
-import {
+﻿import {
   useCallback,
   useEffect,
   useMemo,
@@ -73,6 +73,8 @@ export function CompatibilityProvider({ children }: { children: ReactNode }) {
   const [lastPointerType, setLastPointerType] = useState<PointerKind>("unknown");
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const [audioAutoplayBlocked, setAudioAutoplayBlocked] = useState(false);
+  const [microphonePermitted, setMicrophonePermitted] = useState(false);
+  const [microphoneError, setMicrophoneError] = useState<string | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
 
   const desktopViewportLocked = isDesktopViewportLocked();
@@ -110,6 +112,38 @@ export function CompatibilityProvider({ children }: { children: ReactNode }) {
       setAudioAutoplayBlocked(false);
       return true;
     } catch {
+      return false;
+    }
+  }, []);
+
+  const requestMicrophone = useCallback(async () => {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setMicrophoneError("当前浏览器不支持麦克风");
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setMicrophonePermitted(true);
+      setMicrophoneError(null);
+      return true;
+    } catch (err: unknown) {
+      const msg = String(err);
+      if (msg.includes("NotAllowedError") || msg.includes("Permission denied")) {
+        setMicrophoneError("麦克风权限被拒绝，请在浏览器设置中开启");
+      } else if (msg.includes("NotFoundError") || msg.includes("DevicesNotFound")) {
+        setMicrophoneError("未检测到麦克风设备");
+      } else if (msg.includes("NotReadableError")) {
+        setMicrophoneError("麦克风被其他应用占用");
+      } else if (
+        msg.includes("secure") ||
+        msg.includes("HTTPS") ||
+        msg.includes("Insecure")
+      ) {
+        setMicrophoneError("安卓 Chrome 需要 HTTPS 才能使用麦克风。请用 https:// 访问，或在本机用 localhost 测试");
+      } else {
+        setMicrophoneError("麦克风不可用: " + msg.slice(0, 80));
+      }
       return false;
     }
   }, []);
@@ -196,9 +230,12 @@ export function CompatibilityProvider({ children }: { children: ReactNode }) {
       isFullscreenSupported,
       isOnline,
       lastPointerType,
+      microphoneError,
+      microphonePermitted,
       networkQuality,
       notifyAudioAutoplayBlocked,
       orientation,
+      requestMicrophone,
       shouldSuggestLandscape:
         desktopViewportLocked && coarsePointer && orientation === "portrait",
       toggleFullscreen,
@@ -216,9 +253,12 @@ export function CompatibilityProvider({ children }: { children: ReactNode }) {
     isFullscreenSupported,
     isOnline,
     lastPointerType,
+    microphoneError,
+    microphonePermitted,
     networkQuality,
     notifyAudioAutoplayBlocked,
     orientation,
+    requestMicrophone,
     toggleFullscreen,
     unlockAudio,
   ]);

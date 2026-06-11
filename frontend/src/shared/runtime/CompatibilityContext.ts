@@ -16,9 +16,12 @@ export type CompatibilityContextValue = {
   isFullscreenSupported: boolean;
   isOnline: boolean;
   lastPointerType: PointerKind;
+  microphoneError: string | null;
+  microphonePermitted: boolean;
   networkQuality: NetworkQuality;
   notifyAudioAutoplayBlocked: () => void;
   orientation: OrientationKind;
+  requestMicrophone: () => Promise<boolean>;
   shouldSuggestLandscape: boolean;
   toggleFullscreen: () => Promise<void>;
   unlockAudio: () => Promise<boolean>;

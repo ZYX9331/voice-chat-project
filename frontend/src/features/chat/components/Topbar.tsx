@@ -2,6 +2,7 @@ import { Settings } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 type TopbarProps = {
+  className?: string;
   currentSessionTitle: string;
   currentSessionId: string;
   currentUsername?: string;
@@ -30,6 +31,7 @@ type TopbarProps = {
 };
 
 export default function Topbar({
+  className = "",
   currentSessionTitle,
   currentSessionId,
   currentUsername,
@@ -102,7 +104,7 @@ export default function Topbar({
   }
 
   return (
-    <header className="topbar">
+    <header className={`topbar ${className}`.trim()}>
       <div className="topbar-session">
         <div className="topbar-title">{currentSessionTitle || "新对话"}</div>
       </div>

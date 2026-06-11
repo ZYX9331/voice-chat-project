@@ -1,0 +1,1116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MoCA 认知筛查 AI 平台</title>
+<style>
+/* ============================================================
+   Competition-Grade Login UI
+   MoCA Cognitive Screening AI Platform
+   Neural Network + Glass Morphism + Premium Dark Theme
+   ============================================================ */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  /* Deep navy base */
+  --bg-deep: #060E1A;
+  --bg-mid: #0B1A2E;
+  --bg-card: rgba(15, 28, 50, 0.65);
+
+  /* Accent — electric medical blue */
+  --accent: #3B82F6;
+  --accent-glow: rgba(59, 130, 246, 0.35);
+  --accent-soft: rgba(59, 130, 246, 0.12);
+
+  /* Patient — warm gold */
+  --gold: #D4A853;
+  --gold-glow: rgba(212, 168, 83, 0.35);
+  --gold-soft: rgba(212, 168, 83, 0.12);
+
+  /* Teal / medical accent */
+  --teal: #14B8A6;
+  --teal-glow: rgba(20, 184, 166, 0.25);
+
+  /* Text */
+  --text: #E8EDF5;
+  --text-mid: rgba(232, 237, 245, 0.65);
+  --text-sub: rgba(232, 237, 245, 0.38);
+  --text-faint: rgba(232, 237, 245, 0.18);
+
+  /* Glass */
+  --glass-bg: rgba(15, 28, 50, 0.55);
+  --glass-border: rgba(255, 255, 255, 0.06);
+  --glass-border-hover: rgba(255, 255, 255, 0.12);
+
+  /* Radii */
+  --r-sm: 10px;
+  --r-md: 18px;
+  --r-lg: 28px;
+  --r-full: 9999px;
+
+  /* Shadows */
+  --shadow-glow: 0 0 40px rgba(59, 130, 246, 0.18);
+  --shadow-card: 0 8px 32px rgba(0, 0, 0, 0.4);
+
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-out: cubic-bezier(0, 0, 0.2, 1);
+}
+
+html { font-size: 16px; }
+
+body {
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--bg-deep);
+  color: var(--text);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  height: 100vh;
+}
+
+/* ============================================================
+   Neural Network Canvas Background
+   ============================================================ */
+#neural-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.85;
+}
+
+/* Ambient gradient overlays */
+.bg-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 65% 55% at 18% 80%, rgba(20, 184, 166, 0.07) 0%, transparent 55%),
+    radial-gradient(ellipse 50% 45% at 82% 18%, rgba(59, 130, 246, 0.08) 0%, transparent 55%),
+    radial-gradient(ellipse 55% 40% at 50% 50%, rgba(212, 168, 83, 0.03) 0%, transparent 70%);
+}
+
+/* Subtle grid pattern */
+.bg-grid {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.015) 1px, transparent 1px);
+  background-size: 60px 60px;
+  mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black 30%, transparent 70%);
+}
+
+/* ============================================================
+   Shell
+   ============================================================ */
+.shell {
+  position: relative;
+  z-index: 10;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+}
+
+.layout {
+  width: min(1200px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(420px, 480px);
+  gap: 40px;
+  align-items: center;
+}
+
+/* ============================================================
+   Left — Brand / Editorial (Glass Panel)
+   ============================================================ */
+.brand {
+  position: relative;
+  padding: 56px 52px;
+  border-radius: var(--r-lg);
+  background: var(--glass-bg);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+}
+
+/* Top accent line */
+.brand::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 40px; right: 40px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(59,130,246,0.5), rgba(20,184,166,0.3), transparent);
+}
+
+/* Corner glow */
+.brand::after {
+  content: "";
+  position: absolute;
+  top: -80px; right: -80px;
+  width: 200px; height: 200px;
+  background: radial-gradient(circle, rgba(59,130,246,0.08) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.brand-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 14px;
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  color: #60A5FA;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-bottom: 48px;
+}
+
+.brand-eyebrow::before {
+  content: "";
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { opacity: 0.4; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.5); }
+}
+
+.brand-logo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 40px;
+}
+
+.brand-logo-icon {
+  width: 44px; height: 44px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--accent), #1D4ED8);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 8px 24px var(--accent-glow);
+}
+
+.brand-logo-icon svg {
+  width: 22px; height: 22px;
+  color: white;
+}
+
+.brand-title {
+  font-size: 2.75rem;
+  font-weight: 700;
+  line-height: 1.16;
+  letter-spacing: -0.025em;
+  margin-bottom: 24px;
+  color: var(--text);
+}
+
+.brand-title em {
+  font-style: normal;
+  background: linear-gradient(135deg, #60A5FA, #14B8A6);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.brand-body {
+  font-size: 0.9375rem;
+  line-height: 1.8;
+  color: var(--text-mid);
+  max-width: 440px;
+  margin-bottom: 40px;
+}
+
+.brand-stats {
+  display: flex;
+  gap: 40px;
+}
+
+.brand-stat-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.brand-stat-value span {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--accent);
+  margin-left: 2px;
+}
+
+.brand-stat-label {
+  font-size: 0.6875rem;
+  color: var(--text-sub);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-top: 4px;
+}
+
+/* ============================================================
+   Right — Entry Selection
+   ============================================================ */
+.entry-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.entry-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.entry-header-label {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-sub);
+  white-space: nowrap;
+}
+
+.entry-header-line {
+  flex: 1; height: 1px;
+  background: linear-gradient(90deg, rgba(255,255,255,0.08), transparent);
+}
+
+/* ============================================================
+   Entry Card (Glass)
+   ============================================================ */
+.entry-card {
+  position: relative;
+  padding: 30px 32px;
+  border-radius: var(--r-md);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(120%);
+  -webkit-backdrop-filter: blur(20px) saturate(120%);
+  border: 1px solid var(--glass-border);
+  cursor: pointer;
+  transition:
+    border-color 0.35s var(--ease),
+    box-shadow 0.35s var(--ease),
+    transform 0.35s var(--ease-spring),
+    background 0.35s var(--ease);
+  overflow: hidden;
+}
+
+.entry-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  transition: opacity 0.4s var(--ease);
+  pointer-events: none;
+}
+
+.entry-card--staff::before {
+  background: radial-gradient(ellipse at 80% 20%, rgba(59,130,246,0.1) 0%, transparent 60%);
+}
+
+.entry-card--patient::before {
+  background: radial-gradient(ellipse at 80% 20%, rgba(212,168,83,0.08) 0%, transparent 60%);
+}
+
+.entry-card:hover::before { opacity: 1; }
+
+.entry-card--staff:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 32px rgba(59, 130, 246, 0.12), 0 8px 32px rgba(0,0,0,0.3);
+  transform: translateY(-3px);
+  background: rgba(20, 38, 65, 0.7);
+}
+
+.entry-card--patient:hover {
+  border-color: rgba(212, 168, 83, 0.35);
+  box-shadow: 0 0 32px rgba(212, 168, 83, 0.12), 0 8px 32px rgba(0,0,0,0.3);
+  transform: translateY(-3px);
+  background: rgba(28, 24, 16, 0.7);
+}
+
+.entry-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.entry-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 14px;
+  position: relative;
+  z-index: 1;
+}
+
+.entry-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: var(--r-full);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.entry-badge--staff {
+  background: var(--accent-soft);
+  color: #60A5FA;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.entry-badge--patient {
+  background: var(--gold-soft);
+  color: #D4A853;
+  border: 1px solid rgba(212, 168, 83, 0.2);
+}
+
+.entry-arrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--text-sub);
+  transition: all 0.3s var(--ease);
+}
+
+.entry-arrow svg {
+  width: 16px; height: 16px;
+  transition: transform 0.3s var(--ease);
+}
+
+.entry-card:hover .entry-arrow { color: var(--text-mid); }
+.entry-card:hover .entry-arrow svg { transform: translateX(3px); }
+
+.entry-card-title {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 6px;
+  position: relative;
+  z-index: 1;
+}
+
+.entry-card-desc {
+  font-size: 0.8125rem;
+  line-height: 1.7;
+  color: var(--text-sub);
+  position: relative;
+  z-index: 1;
+}
+
+/* ============================================================
+   Login View
+   ============================================================ */
+#loginView, #homeView {
+  transition: opacity 0.35s var(--ease), transform 0.35s var(--ease-spring);
+}
+
+.view-hidden {
+  opacity: 0;
+  transform: translateY(12px);
+  pointer-events: none;
+  position: absolute;
+}
+
+.login-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0;
+  background: none;
+  border: none;
+  color: var(--text-sub);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.2s var(--ease);
+  font-family: inherit;
+  width: fit-content;
+}
+
+.back-link:hover { color: var(--text); }
+.back-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+
+.back-link svg {
+  width: 14px; height: 14px;
+  transition: transform 0.2s var(--ease);
+}
+
+.back-link:hover svg { transform: translateX(-2px); }
+
+/* Login Form Card */
+.login-card {
+  padding: 38px 36px;
+  border-radius: var(--r-md);
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(120%);
+  -webkit-backdrop-filter: blur(20px) saturate(120%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-card);
+  position: relative;
+  overflow: hidden;
+}
+
+.login-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 30px; right: 30px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.06), transparent);
+}
+
+.login-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: var(--r-full);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-bottom: 22px;
+}
+
+.login-badge--staff {
+  background: var(--accent-soft);
+  color: #60A5FA;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.login-badge--patient {
+  background: var(--gold-soft);
+  color: #D4A853;
+  border: 1px solid rgba(212, 168, 83, 0.2);
+}
+
+.login-title {
+  font-size: 1.625rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+
+.login-subtitle {
+  font-size: 0.875rem;
+  color: var(--text-sub);
+  line-height: 1.7;
+  margin-bottom: 30px;
+}
+
+/* Mode Switch */
+.mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 26px;
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.mode-btn {
+  min-height: 42px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-sub);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.25s var(--ease);
+  font-family: inherit;
+}
+
+.mode-btn:hover { color: var(--text-mid); }
+
+.mode-btn.active {
+  background: rgba(59, 130, 246, 0.15);
+  color: #93C5FD;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.mode-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* Form */
+.form { display: grid; gap: 18px; }
+
+.form-helper {
+  font-size: 0.8125rem;
+  color: var(--text-sub);
+  line-height: 1.7;
+}
+
+.field { display: grid; gap: 8px; }
+
+.field-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-mid);
+  letter-spacing: 0.02em;
+}
+
+.input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: var(--r-sm);
+  background: rgba(255, 255, 255, 0.03);
+  transition: all 0.25s var(--ease);
+}
+
+.input-wrap:focus-within {
+  border-color: rgba(59, 130, 246, 0.4);
+  background: rgba(59, 130, 246, 0.04);
+  box-shadow: 0 0 0 4px rgba(59, 130, 246, 0.06);
+}
+
+.input-icon {
+  flex-shrink: 0;
+  width: 18px; height: 18px;
+  color: var(--text-sub);
+  transition: color 0.25s var(--ease);
+}
+
+.input-wrap:focus-within .input-icon { color: #60A5FA; }
+
+.input {
+  flex: 1;
+  min-height: 46px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9375rem;
+  outline: none;
+}
+
+.input::placeholder { color: rgba(232,237,245,0.22); }
+
+/* Error */
+.error-msg {
+  padding: 14px 16px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  background: rgba(239, 68, 68, 0.06);
+  color: #FCA5A5;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.error-msg.success {
+  border-color: rgba(20, 184, 166, 0.2);
+  background: rgba(20, 184, 166, 0.06);
+  color: #5EEAD4;
+}
+
+.hidden { display: none; }
+
+/* Submit */
+.submit-btn {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 6px;
+  border: none;
+  border-radius: var(--r-sm);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+  transition: all 0.3s var(--ease);
+  position: relative;
+  overflow: hidden;
+  color: white;
+}
+
+.submit-btn--staff {
+  background: linear-gradient(135deg, #2563EB, #1D4ED8);
+  box-shadow: 0 8px 28px rgba(37, 99, 235, 0.3);
+}
+
+.submit-btn--patient {
+  background: linear-gradient(135deg, #D4A853, #B8860B);
+  box-shadow: 0 8px 28px rgba(212, 168, 83, 0.3);
+}
+
+.submit-btn:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.1);
+}
+
+.submit-btn:active { transform: translateY(0); }
+.submit-btn:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+
+.submit-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Ripple effect */
+.submit-btn .ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.3);
+  transform: scale(0);
+  animation: ripple 0.6s ease-out;
+  pointer-events: none;
+}
+
+@keyframes ripple {
+  to { transform: scale(4); opacity: 0; }
+}
+
+.footnote {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--text-faint);
+  line-height: 1.7;
+}
+
+/* ============================================================
+   Animations
+   ============================================================ */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.anim-fade-up { animation: fadeUp 0.5s var(--ease-out) both; }
+.anim-d1 { animation-delay: 0.05s; }
+.anim-d2 { animation-delay: 0.15s; }
+.anim-d3 { animation-delay: 0.25s; }
+.anim-d4 { animation-delay: 0.35s; }
+
+/* ============================================================
+   Responsive
+   ============================================================ */
+@media (max-width: 900px) {
+  .shell { padding: 24px 20px; align-items: start; }
+  .layout { grid-template-columns: 1fr; gap: 24px; }
+  .brand { padding: 40px 32px; }
+  .brand-title { font-size: 2rem; }
+  .brand-body { font-size: 0.875rem; }
+  .brand-stats { gap: 28px; }
+  .login-card { padding: 30px 26px; }
+}
+</style>
+</head>
+<body>
+
+<!-- Neural network animated background -->
+<canvas id="neural-bg"></canvas>
+<div class="bg-overlay"></div>
+<div class="bg-grid"></div>
+
+<div class="shell">
+  <div class="layout">
+
+    <!-- ===== LEFT: Brand Panel ===== -->
+    <section class="brand anim-fade-up anim-d1">
+      <div class="brand-eyebrow">认知筛查 · AI 评估平台</div>
+
+      <div class="brand-logo">
+        <div class="brand-logo-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a10 10 0 1 0 10 10"/>
+            <path d="M12 6v6l4 2"/>
+            <circle cx="12" cy="12" r="2"/>
+          </svg>
+        </div>
+      </div>
+
+      <h1 class="brand-title" id="brandTitle">
+        患者看到的<br>是<em>陪伴</em>，不是筛查。
+      </h1>
+      <p class="brand-body" id="brandBody">
+        基于 AI 语音交互的认知功能评估系统。医护端专业筛查，患者端自然对话——
+        两条独立流程，同一个智能引擎。
+      </p>
+
+      <div class="brand-stats">
+        <div>
+          <div class="brand-stat-value">11<span> 项</span></div>
+          <div class="brand-stat-label">认知评估维度</div>
+        </div>
+        <div>
+          <div class="brand-stat-value">MoCA<span> 8.3</span></div>
+          <div class="brand-stat-label">国际标准量表</div>
+        </div>
+        <div>
+          <div class="brand-stat-value">AI<span> 驱动</span></div>
+          <div class="brand-stat-label">语音交互引擎</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== RIGHT: Interactive Panel ===== -->
+    <section class="entry-panel">
+
+      <!-- HOME VIEW -->
+      <div id="homeView">
+        <div class="entry-header anim-fade-up anim-d2">
+          <span class="entry-header-label">选择入口</span>
+          <span class="entry-header-line"></span>
+        </div>
+
+        <div class="entry-card entry-card--staff anim-fade-up anim-d3" onclick="selectEntry('staff')" tabindex="0" role="button">
+          <div class="entry-card-top">
+            <span class="entry-badge entry-badge--staff">医护</span>
+            <span class="entry-arrow">
+              进入 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </span>
+          </div>
+          <div class="entry-card-title">筛查与管理</div>
+          <div class="entry-card-desc">执行认知评估、管理受试者记录、复核 AI 评分报告。</div>
+        </div>
+
+        <div class="entry-card entry-card--patient anim-fade-up anim-d4" onclick="selectEntry('patient')" tabindex="0" role="button">
+          <div class="entry-card-top">
+            <span class="entry-badge entry-badge--patient">患者</span>
+            <span class="entry-arrow">
+              进入 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </span>
+          </div>
+          <div class="entry-card-title">日常伴聊</div>
+          <div class="entry-card-desc">AI 语音对话与陪伴互动，不涉及筛查后台功能。</div>
+        </div>
+      </div>
+
+      <!-- LOGIN VIEW -->
+      <div id="loginView" class="view-hidden">
+        <div class="login-scroll">
+          <button class="back-link anim-fade-up anim-d1" onclick="goHome()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            返回选择入口
+          </button>
+
+          <div class="login-card anim-fade-up anim-d2">
+            <span class="login-badge login-badge--staff" id="loginBadge">医护登录</span>
+            <h2 class="login-title" id="loginTitle">登录筛查工作台</h2>
+            <p class="login-subtitle" id="loginSubtitle">请使用机构分配的账户登录。</p>
+
+            <div class="mode-switch">
+              <button class="mode-btn active" id="modeLoginBtn" onclick="switchMode('login')">登录</button>
+              <button class="mode-btn" id="modeRegBtn" onclick="switchMode('register')">注册</button>
+            </div>
+
+            <form class="form" onsubmit="handleLogin(event)">
+              <p class="form-helper" id="formHelper">使用已授权的工作账户登录。</p>
+
+              <div class="field">
+                <label class="field-label">用户名</label>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                  <input class="input" id="username" placeholder="请输入用户名" autocomplete="username">
+                </div>
+              </div>
+
+              <div class="field">
+                <label class="field-label">密码</label>
+                <div class="input-wrap">
+                  <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  <input class="input" type="password" id="password" placeholder="请输入密码" autocomplete="current-password">
+                </div>
+              </div>
+
+              <div class="error-msg hidden" id="errorMsg"></div>
+
+              <button class="submit-btn submit-btn--staff" type="submit" id="submitBtn">
+                登录并进入工作台
+              </button>
+              <p class="footnote" id="footnote">登录后将进入筛查管理页面。</p>
+            </form>
+          </div>
+        </div>
+      </div>
+
+    </section>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// Neural Network Background Animation
+// ============================================================
+(function() {
+  const canvas = document.getElementById('neural-bg');
+  const ctx = canvas.getContext('2d');
+  let w, h, nodes = [], mouse = { x: -999, y: -999 };
+  const NODE_COUNT = 55;
+  const CONN_DIST = 150;
+
+  function resize() {
+    w = canvas.width = window.innerWidth;
+    h = canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // Create nodes
+  for (let i = 0; i < NODE_COUNT; i++) {
+    nodes.push({
+      x: Math.random() * w,
+      y: Math.random() * h,
+      vx: (Math.random() - 0.5) * 0.4,
+      vy: (Math.random() - 0.5) * 0.4,
+      r: Math.random() * 2 + 1.2,
+      pulse: Math.random() * Math.PI * 2,
+    });
+  }
+
+  document.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+  document.addEventListener('mouseleave', () => { mouse.x = -999; mouse.y = -999; });
+
+  function animate() {
+    ctx.clearRect(0, 0, w, h);
+
+    // Update & draw nodes
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      n.x += n.vx;
+      n.y += n.vy;
+      if (n.x < 0) n.x = w;
+      if (n.x > w) n.x = 0;
+      if (n.y < 0) n.y = h;
+      if (n.y > h) n.y = 0;
+
+      n.pulse += 0.015;
+      const alpha = 0.25 + Math.sin(n.pulse) * 0.15;
+
+      // Draw node
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(59, 130, 246, ${alpha})`;
+      ctx.fill();
+
+      // Glow
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(20, 184, 166, ${alpha * 0.3})`;
+      ctx.fill();
+    }
+
+    // Draw connections
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[i].x - nodes[j].x;
+        const dy = nodes[i].y - nodes[j].y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < CONN_DIST) {
+          const opacity = (1 - dist / CONN_DIST) * 0.12;
+          ctx.beginPath();
+          ctx.moveTo(nodes[i].x, nodes[i].y);
+          ctx.lineTo(nodes[j].x, nodes[j].y);
+          ctx.strokeStyle = `rgba(59, 130, 246, ${opacity})`;
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Mouse interaction
+    if (mouse.x > 0 && mouse.y > 0) {
+      for (const n of nodes) {
+        const dx = n.x - mouse.x;
+        const dy = n.y - mouse.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist < 180) {
+          ctx.beginPath();
+          ctx.moveTo(n.x, n.y);
+          ctx.lineTo(mouse.x, mouse.y);
+          ctx.strokeStyle = `rgba(96, 165, 250, ${(1 - dist / 180) * 0.18})`;
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+    }
+
+    requestAnimationFrame(animate);
+  }
+  animate();
+})();
+
+// ============================================================
+// View Switching
+// ============================================================
+let currentEntry = 'staff';
+let currentMode = 'login';
+
+const COPY = {
+  staff: {
+    login: { badge: '医护登录', badgeClass: 'login-badge--staff', title: '登录筛查工作台', subtitle: '请使用机构分配的账户登录。', helper: '使用已授权的工作账户登录。', submit: '登录并进入工作台', footnote: '登录后将进入筛查管理页面。', submitClass: 'submit-btn--staff' },
+    register: { badge: '医护注册', badgeClass: 'login-badge--staff', title: '注册工作账户', subtitle: '创建新的筛查工作账户。', helper: '测试环境可创建新账号。', submit: '创建工作账号', footnote: '注册通过后将进入管理页面。', submitClass: 'submit-btn--staff' },
+  },
+  patient: {
+    login: { badge: '患者登录', badgeClass: 'login-badge--patient', title: '进入语音陪伴', subtitle: '登录后直接进入 AI 语音陪伴会话。', helper: '请输入患者账号信息。', submit: '登录并开始伴聊', footnote: '登录后将进入陪伴会话页面。', submitClass: 'submit-btn--patient' },
+    register: { badge: '患者注册', badgeClass: 'login-badge--patient', title: '创建陪伴账号', subtitle: '创建独立的语音陪伴账号。', helper: '可创建独立账号直接进入会话。', submit: '创建陪伴账号', footnote: '注册通过后将进入陪伴页面。', submitClass: 'submit-btn--patient' },
+  },
+};
+
+const HERO = {
+  home: { title: '患者看到的<br>是<em>陪伴</em>，不是筛查。', body: '基于 AI 语音交互的认知功能评估系统。医护端专业筛查，患者端自然对话——两条独立流程，同一个智能引擎。' },
+  staff: { title: '专业筛查，<br><em>精准管理</em>', body: '适用于医护、社区工作者及项目管理人员。执行认知评估、管理受试者记录、复核 AI 评分报告。' },
+  patient: { title: '自然对话，<br><em>温暖陪伴</em>', body: 'AI 驱动的语音陪伴服务。轻量对话与日常互动，帮助老年人保持社交活跃度。' },
+};
+
+function selectEntry(type) {
+  currentEntry = type;
+  const homeV = document.getElementById('homeView');
+  const loginV = document.getElementById('loginView');
+
+  homeV.style.opacity = '0';
+  homeV.style.transform = 'translateY(-12px)';
+  setTimeout(() => {
+    homeV.classList.add('view-hidden');
+    loginV.classList.remove('view-hidden');
+    loginV.style.opacity = '0';
+    loginV.style.transform = 'translateY(12px)';
+    requestAnimationFrame(() => {
+      loginV.style.opacity = '1';
+      loginV.style.transform = 'translateY(0)';
+    });
+  }, 200);
+
+  updateHero(type);
+  updateLoginCopy();
+}
+
+function goHome() {
+  const homeV = document.getElementById('homeView');
+  const loginV = document.getElementById('loginView');
+
+  loginV.style.opacity = '0';
+  loginV.style.transform = 'translateY(-12px)';
+  setTimeout(() => {
+    loginV.classList.add('view-hidden');
+    homeV.classList.remove('view-hidden');
+    homeV.style.opacity = '0';
+    homeV.style.transform = 'translateY(12px)';
+    requestAnimationFrame(() => {
+      homeV.style.opacity = '1';
+      homeV.style.transform = 'translateY(0)';
+    });
+  }, 200);
+
+  updateHero('home');
+  document.getElementById('errorMsg').classList.add('hidden');
+}
+
+function switchMode(mode) {
+  currentMode = mode;
+  document.getElementById('modeLoginBtn').classList.toggle('active', mode === 'login');
+  document.getElementById('modeRegBtn').classList.toggle('active', mode === 'register');
+  updateLoginCopy();
+  document.getElementById('errorMsg').classList.add('hidden');
+}
+
+function updateLoginCopy() {
+  const c = COPY[currentEntry][currentMode];
+  const badge = document.getElementById('loginBadge');
+  badge.textContent = c.badge;
+  badge.className = 'login-badge ' + c.badgeClass;
+  document.getElementById('loginTitle').textContent = c.title;
+  document.getElementById('loginSubtitle').textContent = c.subtitle;
+  document.getElementById('formHelper').textContent = c.helper;
+  const submit = document.getElementById('submitBtn');
+  submit.textContent = c.submit;
+  submit.className = 'submit-btn ' + c.submitClass;
+  document.getElementById('footnote').textContent = c.footnote;
+}
+
+function updateHero(view) {
+  const h = HERO[view];
+  const title = document.getElementById('brandTitle');
+  title.style.opacity = '0';
+  title.style.transform = 'translateY(8px)';
+  setTimeout(() => {
+    title.innerHTML = h.title;
+    title.style.opacity = '1';
+    title.style.transform = 'translateY(0)';
+    title.style.transition = 'opacity 0.35s ease, transform 0.35s cubic-bezier(0.34,1.56,0.64,1)';
+  }, 150);
+  const body = document.getElementById('brandBody');
+  body.style.opacity = '0';
+  setTimeout(() => {
+    body.textContent = h.body;
+    body.style.opacity = '1';
+    body.style.transition = 'opacity 0.35s ease';
+  }, 220);
+}
+
+// Ripple effect on buttons
+document.addEventListener('click', function(e) {
+  const btn = e.target.closest('.submit-btn');
+  if (!btn) return;
+  const ripple = document.createElement('span');
+  ripple.className = 'ripple';
+  const rect = btn.getBoundingClientRect();
+  const size = Math.max(rect.width, rect.height);
+  ripple.style.width = ripple.style.height = size + 'px';
+  ripple.style.left = (e.clientX - rect.left - size / 2) + 'px';
+  ripple.style.top = (e.clientY - rect.top - size / 2) + 'px';
+  btn.appendChild(ripple);
+  ripple.addEventListener('animationend', () => ripple.remove());
+});
+
+function handleLogin(e) {
+  e.preventDefault();
+  const u = document.getElementById('username').value.trim();
+  const p = document.getElementById('password').value;
+  const err = document.getElementById('errorMsg');
+
+  if (!u || !p) {
+    err.textContent = '请输入用户名和密码。';
+    err.classList.remove('hidden', 'success');
+    return;
+  }
+
+  err.classList.add('hidden');
+  const submit = document.getElementById('submitBtn');
+  submit.textContent = '正在验证…';
+  submit.disabled = true;
+
+  setTimeout(() => {
+    err.textContent = '✓ 验证通过 — 正在进入' + (currentEntry === 'staff' ? '筛查工作台' : '陪伴会话') + '…';
+    err.classList.remove('hidden');
+    err.classList.add('success');
+    submit.textContent = '✓ 登录成功';
+    submit.disabled = false;
+  }, 1400);
+}
+</script>
+
+</body>
+</html>

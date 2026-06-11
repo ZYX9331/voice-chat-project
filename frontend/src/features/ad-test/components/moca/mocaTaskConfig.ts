@@ -1,6 +1,6 @@
 import type { TestStage } from "@features/ad-test/types/adTest";
 
-export type MocaDrawingTaskConfig = {
+type MocaDrawingTaskConfigBase = {
   stage: TestStage;
   title: string;
   goal: string;
@@ -9,9 +9,30 @@ export type MocaDrawingTaskConfig = {
   promptText: string;
   canvasWidth: number;
   canvasHeight: number;
-  backgroundAssetPath?: string;
-  backgroundMode: "overlay" | "example" | "blank";
 };
+
+type OverlayDrawingTaskConfig = MocaDrawingTaskConfigBase & {
+  backgroundMode: "overlay";
+  backgroundAssetPath: string;
+  backgroundSourceWidth: number;
+  backgroundSourceHeight: number;
+  backgroundFit?: "contain" | "cover" | "stretch";
+};
+
+type ExampleDrawingTaskConfig = MocaDrawingTaskConfigBase & {
+  backgroundMode: "example";
+  backgroundAssetPath: string;
+};
+
+type BlankDrawingTaskConfig = MocaDrawingTaskConfigBase & {
+  backgroundMode: "blank";
+  backgroundAssetPath?: undefined;
+};
+
+export type MocaDrawingTaskConfig =
+  | OverlayDrawingTaskConfig
+  | ExampleDrawingTaskConfig
+  | BlankDrawingTaskConfig;
 
 export const MOCA_DRAWING_TASKS: MocaDrawingTaskConfig[] = [
   {
@@ -26,6 +47,9 @@ export const MOCA_DRAWING_TASKS: MocaDrawingTaskConfig[] = [
     canvasHeight: 520,
     backgroundAssetPath: "images/1-1.svg",
     backgroundMode: "overlay",
+    backgroundSourceWidth: 293,
+    backgroundSourceHeight: 305,
+    backgroundFit: "contain",
   },
   {
     stage: 2,

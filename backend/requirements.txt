@@ -4,3 +4,4 @@ httpx
 python-multipart
 websockets
 Pillow
+sse-starlette @ https://files.pythonhosted.org/packages/dc/67/805710444ea8cc75fbf70b920ed431a560c4bf9c57f7d5a3117213189399/sse_starlette-3.4.4-py3-none-any.whl

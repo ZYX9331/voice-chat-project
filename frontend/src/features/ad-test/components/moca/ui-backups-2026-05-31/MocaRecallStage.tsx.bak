@@ -1,0 +1,465 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AsrTranscriptPanel } from "@shared/asr/AsrTranscriptPanel";
+import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
+import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
+import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
+import { useAudioRecorder } from "@features/ad-test/hooks/useAudioRecorder";
+import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types/adTest";
+
+type RecallPhase = "free_recall" | "cued_recall" | "done";
+type UiPhase = "booting" | "playing" | "listening" | "thinking" | "done";
+type RecallStep = "category" | "multiple_choice" | "free_recall";
+
+type RecallSummary = {
+  free_recalled: string[];
+  category_cued: string[];
+  mc_cued: string[];
+  not_recalled: string[];
+  free_score: number | null;
+  mis_total: number | null;
+};
+
+type Props = {
+  stage: TestStage;
+  title: string;
+  description: string;
+  onAudioReady: (blob: Blob, options?: AdTestAudioReadyOptions) => void;
+  onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
+  disabled?: boolean;
+};
+
+const FREE_SILENCE_TIMEOUT_MS = 8000;
+const INPUT_ACTIVITY_THRESHOLD = 0.045;
+
+export default function MocaRecallStage({
+  stage,
+  title,
+  description,
+  onAudioReady,
+  onRecordingStateChange,
+  disabled = false,
+}: Props) {
+  const recorder = useAudioRecorder({
+    autoStopOnSilence: true,
+    silenceMs: 1200,
+    minRecordingMs: 600,
+  });
+
+  const [uiPhase, setUiPhase] = useState<UiPhase>("booting");
+  const [recallPhase, setRecallPhase] = useState<RecallPhase>("free_recall");
+  const [currentStep, setCurrentStep] = useState<RecallStep>("free_recall");
+  const [promptLabel, setPromptLabel] = useState("自由回忆");
+  const [showStopButton, setShowStopButton] = useState(false);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [summary, setSummary] = useState<RecallSummary>({
+    free_recalled: [],
+    category_cued: [],
+    mc_cued: [],
+    not_recalled: [],
+    free_score: null,
+    mis_total: null,
+  });
+  const [latestTranscript, setLatestTranscript] = useState("");
+
+  const sseRef = useRef<EventSource | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const freeSilenceTimerRef = useRef<number | null>(null);
+  const freeLastActivityAtRef = useRef<number>(Date.now());
+  const ignoreNextBlobRef = useRef(false);
+  const isSubmittingRef = useRef(false);
+  const didInitRef = useRef(false);
+  const recorderStatusRef = useRef(recorder.status);
+
+  const badgeText = useMemo(() => {
+    if (uiPhase === "booting") return "准备中";
+    if (uiPhase === "playing") return "正在播报";
+    if (uiPhase === "thinking") return "识别处理中";
+    if (uiPhase === "done") return "完成";
+    if (recallPhase === "free_recall") return "自由回忆";
+    return currentStep === "category" ? "类别提示" : "多选提示";
+  }, [currentStep, recallPhase, uiPhase]);
+
+  const clearTimers = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    if (freeSilenceTimerRef.current !== null) {
+      window.clearInterval(freeSilenceTimerRef.current);
+      freeSilenceTimerRef.current = null;
+    }
+    setSecondsLeft(null);
+  }, []);
+
+  const post = useCallback(
+    async (path: string, body?: BodyInit | null, contentType?: string) => {
+      const token = localStorage.getItem("auth_token") ?? "";
+      const headers: Record<string, string> = {};
+      if (contentType) headers["Content-Type"] = contentType;
+      return fetch(`${path}?token=${encodeURIComponent(token)}`, {
+        method: "POST",
+        headers,
+        body: body ?? undefined,
+      });
+    },
+    []
+  );
+
+  const startRecorder = useCallback(async () => {
+    if (disabled) return;
+    if (recorder.status === "stopped" || recorder.status === "error") {
+      recorder.reset();
+    }
+    await recorder.start();
+  }, [disabled, recorder]);
+
+  const stopWithTimeout = useCallback(async () => {
+    if (recorderStatusRef.current !== "recording") {
+      await post("/api/v1/ad-test/recall/stop");
+      return;
+    }
+    ignoreNextBlobRef.current = true;
+    recorder.stop();
+  }, [post, recorder]);
+
+  const startCountdown = useCallback(
+    (timeoutSeconds: number | null) => {
+      if (!timeoutSeconds || recallPhase === "done") {
+        setSecondsLeft(null);
+        return;
+      }
+      const endAt = Date.now() + timeoutSeconds * 1000;
+      setSecondsLeft(timeoutSeconds);
+      countdownTimerRef.current = window.setInterval(() => {
+        const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+        setSecondsLeft(remaining);
+        onRecordingStateChange?.({
+          isRecording: recorderStatusRef.current === "recording",
+          secondsLeft: remaining,
+        });
+        if (remaining > 0) return;
+        clearTimers();
+        void stopWithTimeout();
+      }, 200);
+    },
+    [clearTimers, onRecordingStateChange, recallPhase, stopWithTimeout]
+  );
+
+  const startFreeSilenceWatcher = useCallback(() => {
+    freeLastActivityAtRef.current = Date.now();
+    freeSilenceTimerRef.current = window.setInterval(() => {
+      const inactiveFor = Date.now() - freeLastActivityAtRef.current;
+      if (inactiveFor < FREE_SILENCE_TIMEOUT_MS) return;
+      clearTimers();
+      void stopWithTimeout();
+    }, 200);
+  }, [clearTimers, stopWithTimeout]);
+
+  const playAudioSequence = useCallback(
+    async (files: string[]) => {
+      clearTimers();
+      recorder.stop();
+      setUiPhase("playing");
+      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+
+      for (const file of files) {
+        await new Promise<void>((resolve) => {
+          const audio = new Audio(
+            getAssessmentBankAssetUrl("moca-8.3-mandarin", `tts-audio/${file}`)
+          );
+          audio.onended = () => resolve();
+          audio.onerror = () => resolve();
+          audio.play().catch(() => resolve());
+        });
+      }
+
+      await post("/api/v1/ad-test/recall/audio-done");
+    },
+    [clearTimers, onRecordingStateChange, post, recorder]
+  );
+
+  const handleStartRecordingEvent = useCallback(
+    async (event: { label?: string; phase?: RecallPhase; step?: RecallStep; timeout_seconds?: number }) => {
+      setPromptLabel(event.label || "延迟回忆");
+      setRecallPhase(event.phase || "free_recall");
+      setCurrentStep(event.step || "free_recall");
+      setUiPhase("listening");
+      clearTimers();
+      await startRecorder();
+      recorderStatusRef.current = "recording";
+      onRecordingStateChange?.({
+        isRecording: true,
+        secondsLeft: event.phase === "cued_recall" ? event.timeout_seconds ?? null : null,
+      });
+      if (event.phase === "free_recall") {
+        startFreeSilenceWatcher();
+      } else {
+        startCountdown(event.timeout_seconds ?? 15);
+      }
+    },
+    [clearTimers, onRecordingStateChange, startCountdown, startFreeSilenceWatcher, startRecorder]
+  );
+
+  const connectSse = useCallback(async () => {
+    const token = localStorage.getItem("auth_token") ?? "";
+    const eventSource = new EventSource(
+      `/api/v1/ad-test/recall/stream?token=${encodeURIComponent(token)}`
+    );
+    sseRef.current = eventSource;
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      eventSource.onopen = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+
+      eventSource.onerror = () => {
+        if (!settled) {
+          settled = true;
+          reject(new Error("recall sse failed"));
+        }
+      };
+
+      eventSource.addEventListener("play_audio", (raw) => {
+        const event = JSON.parse(raw.data) as {
+          files?: string[];
+          label?: string;
+          phase?: RecallPhase;
+          step?: RecallStep;
+        };
+        if (event.label) setPromptLabel(event.label);
+        if (event.phase) setRecallPhase(event.phase);
+        if (event.step) setCurrentStep(event.step);
+        if (Array.isArray(event.files) && event.files.length > 0) {
+          void playAudioSequence(event.files);
+        }
+      });
+
+      eventSource.addEventListener("show_stop_button", () => {
+        setShowStopButton(true);
+      });
+
+      eventSource.addEventListener("hide_stop_button", () => {
+        setShowStopButton(false);
+      });
+
+      eventSource.addEventListener("start_recording", (raw) => {
+        const event = JSON.parse(raw.data) as {
+          label?: string;
+          phase?: RecallPhase;
+          step?: RecallStep;
+          timeout_seconds?: number;
+        };
+        isSubmittingRef.current = false;
+        void handleStartRecordingEvent(event);
+      });
+
+      eventSource.addEventListener("update_recalled", (raw) => {
+        const event = JSON.parse(raw.data) as Partial<RecallSummary>;
+        setSummary((current) => ({
+          ...current,
+          free_recalled: event.free_recalled ?? current.free_recalled,
+          category_cued: event.category_cued ?? current.category_cued,
+          mc_cued: event.mc_cued ?? current.mc_cued,
+          not_recalled: event.not_recalled ?? current.not_recalled,
+        }));
+      });
+
+      eventSource.addEventListener("task_complete", (raw) => {
+        const event = JSON.parse(raw.data) as RecallSummary;
+        clearTimers();
+        recorder.stop();
+        setUiPhase("done");
+        setRecallPhase("done");
+        setShowStopButton(false);
+        setSummary(event);
+        onRecordingStateChange?.({ isRecording: false, secondsLeft: 0 });
+        onAudioReady(new Blob([], { type: "audio/webm" }), {
+          shouldAdvanceStage: true,
+          advanceImmediately: true,
+          skipAudioUpload: true,
+        });
+      });
+    });
+  }, [
+    clearTimers,
+    handleStartRecordingEvent,
+    onAudioReady,
+    onRecordingStateChange,
+    playAudioSequence,
+    post,
+    recorder,
+  ]);
+
+  const bootstrap = useCallback(async () => {
+    if (disabled || didInitRef.current) return;
+    didInitRef.current = true;
+    await connectSse();
+    await post("/api/v1/ad-test/recall/init");
+  }, [connectSse, disabled, post]);
+
+  useEffect(() => {
+    recorderStatusRef.current = recorder.status;
+  }, [recorder.status]);
+
+  useEffect(() => {
+    if (uiPhase !== "listening" || recallPhase !== "free_recall") return;
+    if (recorder.inputLevel >= INPUT_ACTIVITY_THRESHOLD) {
+      freeLastActivityAtRef.current = Date.now();
+    }
+  }, [recallPhase, recorder.inputLevel, uiPhase]);
+
+  useEffect(() => {
+    if (!recorder.audioBlob) return;
+    if (ignoreNextBlobRef.current) {
+      ignoreNextBlobRef.current = false;
+      recorder.reset();
+      void post("/api/v1/ad-test/recall/stop");
+      return;
+    }
+    if (isSubmittingRef.current) return;
+
+    isSubmittingRef.current = true;
+    clearTimers();
+    setUiPhase("thinking");
+    onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+
+    const formData = new FormData();
+    formData.append("audio", recorder.audioBlob, `stage${stage}-recall.webm`);
+
+    void post("/api/v1/ad-test/recall/segment", formData)
+      .then(async (response) => {
+        try {
+          const payload = (await response.json()) as { transcript?: string };
+          setLatestTranscript(payload.transcript?.trim() || "（未识别到清晰语音）");
+        } catch {
+          setLatestTranscript("（识别结果不可用）");
+        }
+      })
+      .finally(() => {
+        recorder.reset();
+      });
+  }, [clearTimers, onRecordingStateChange, post, recorder, stage]);
+
+  const handleStopButton = useCallback(() => {
+    if (uiPhase !== "listening") return;
+    clearTimers();
+    void stopWithTimeout();
+  }, [clearTimers, stopWithTimeout, uiPhase]);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  useEffect(() => {
+    return () => {
+      clearTimers();
+      sseRef.current?.close();
+      sseRef.current = null;
+      recorder.stop();
+    };
+  }, [clearTimers, recorder]);
+
+  const transcriptText = latestTranscript || "等待识别结果";
+
+  useEffect(() => {
+    if (!recorder.audioBlob) return;
+    setLatestTranscript("正在上传音频并识别...");
+  }, [recorder.audioBlob]);
+
+  return (
+    <MocaStageFrame
+      stage={stage}
+      title={title}
+      totalStages={MOCA_TOTAL_STAGES}
+      description={description}
+      footer={
+        <div className="space-y-4">
+          {showStopButton && uiPhase === "listening" ? (
+            <button
+              type="button"
+              onClick={handleStopButton}
+              className="mx-auto flex h-14 w-full max-w-2xl items-center justify-center rounded-full border border-slate-300 bg-white px-6 text-base font-semibold text-slate-700 shadow-sm hover:border-slate-400 hover:bg-slate-50"
+            >
+              我说完了
+            </button>
+          ) : null}
+          {!showStopButton && uiPhase === "done" ? (
+            <p className="text-center text-sm text-slate-400">等待跳转...</p>
+          ) : null}
+        </div>
+      }
+    >
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[1.2fr_0.8fr]">
+        <div className="flex min-h-0 flex-col rounded-[1.75rem] border border-slate-200 bg-slate-50 p-6">
+          <div className="rounded-[1.5rem] bg-white px-5 py-4 shadow-sm">
+            <div className="text-sm font-semibold tracking-[0.2em] text-slate-500">{badgeText}</div>
+            <div className="mt-2 text-2xl font-semibold text-slate-900">{promptLabel}</div>
+            {secondsLeft !== null ? (
+              <div className="mt-2 text-sm text-slate-500">剩余 {secondsLeft} 秒</div>
+            ) : null}
+          </div>
+
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <SummaryCard title="自由回忆" words={summary.free_recalled} accent="text-slate-900" />
+            <SummaryCard title="类别提示后" words={summary.category_cued} accent="text-emerald-700" />
+            <SummaryCard title="多选提示后" words={summary.mc_cued} accent="text-amber-700" />
+            <SummaryCard title="仍未回忆" words={summary.not_recalled} accent="text-rose-700" />
+          </div>
+
+          <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white px-5 py-4 shadow-sm">
+            <div className="text-sm font-semibold tracking-[0.2em] text-slate-500">当前状态</div>
+            <p className="mt-2 text-base leading-7 text-slate-700">
+              {uiPhase === "booting"
+                ? "正在建立连接并准备题目。"
+                : uiPhase === "playing"
+                  ? "正在播放提示音，请先听完。"
+                  : uiPhase === "listening"
+                    ? "请直接口头作答，系统会在停顿后自动识别。"
+                    : uiPhase === "thinking"
+                      ? "正在使用原来的非流式 ASR 识别本段录音。"
+                      : `自由回忆得分 ${summary.free_score ?? 0}，MIS 总分 ${summary.mis_total ?? 0}。`}
+            </p>
+          </div>
+        </div>
+
+        <AsrTranscriptPanel
+          status={recorder.status === "requesting_permission" ? "connecting" : recorder.status === "idle" ? "idle" : recorder.status === "recording" ? "recording" : recorder.status === "stopped" ? "stopping" : "idle"}
+          transcript={transcriptText}
+          error={recorder.errorMessage || null}
+          debug={{
+            wsUrl: "",
+            hasToken: true,
+            inputSampleRate: 0,
+            sentChunks: 0,
+            inputRms: Number(recorder.inputLevel.toFixed(4)),
+            serverReceivedChunks: 0,
+          }}
+          label="分段识别"
+        />
+      </div>
+    </MocaStageFrame>
+  );
+}
+
+function SummaryCard({
+  title,
+  words,
+  accent,
+}: {
+  title: string;
+  words: string[];
+  accent: string;
+}) {
+  return (
+    <div className="rounded-[1.5rem] border border-slate-200 bg-white px-4 py-4 shadow-sm">
+      <div className="text-xs font-semibold tracking-[0.2em] text-slate-400">{title}</div>
+      <div className={`mt-2 min-h-7 text-base font-medium ${accent}`}>
+        {words.length > 0 ? words.join("、") : "—"}
+      </div>
+    </div>
+  );
+}

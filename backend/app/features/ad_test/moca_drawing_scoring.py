@@ -198,6 +198,30 @@ def _line_intersection_point(
 
 
 def _build_trail_canvas_anchors(artifact: dict) -> list[dict[str, float | str]]:
+    viewport = artifact.get("viewport") or {}
+    background = viewport.get("background") or {}
+    placement = background.get("placement") or {}
+    placement_x = _safe_float(placement.get("x"), 0.0)
+    placement_y = _safe_float(placement.get("y"), 0.0)
+    placement_width = _safe_float(placement.get("width"), 0.0)
+    placement_height = _safe_float(placement.get("height"), 0.0)
+    source_width = _safe_float(background.get("sourceWidth"), _TRAIL_VIEW_SIZE[0])
+    source_height = _safe_float(background.get("sourceHeight"), _TRAIL_VIEW_SIZE[1])
+    if placement_width > 0 and placement_height > 0 and source_width > 0 and source_height > 0:
+        scale_x = placement_width / source_width
+        scale_y = placement_height / source_height
+        anchors: list[dict[str, float | str]] = []
+        for anchor in _TRAIL_ANCHORS:
+            anchors.append(
+                {
+                    "label": str(anchor["label"]),
+                    "x": placement_x + float(anchor["x"]) * scale_x,
+                    "y": placement_y + float(anchor["y"]) * scale_y,
+                    "radius": float(anchor["radius"]) * min(scale_x, scale_y),
+                }
+            )
+        return anchors
+
     canvas_width = max(_safe_float(artifact.get("width"), _TRAIL_VIEW_SIZE[0]), 1.0)
     canvas_height = max(_safe_float(artifact.get("height"), _TRAIL_VIEW_SIZE[1]), 1.0)
     scale = min(canvas_width / _TRAIL_VIEW_SIZE[0], canvas_height / _TRAIL_VIEW_SIZE[1])
@@ -727,11 +751,8 @@ def _score_bed_copy(result: dict) -> dict:
                 far_points += 1
         extra_point_ratio = far_points / max(len(user_pixels), 1)
     no_extra_lines = extra_point_ratio <= 0.42
-    parallel_and_proportionate = (
-        0.6 <= aspect_ratio / max(reference_aspect_ratio, 0.001) <= 1.75
-        and len(horizontal_runs) >= 2
-        and len(vertical_runs) >= 2
-    )
+    aspect_ratio_relative = aspect_ratio / max(reference_aspect_ratio, 0.001)
+    parallel_and_proportionate = 0.55 <= aspect_ratio_relative <= 1.9
     score = 1 if all((is_3d, all_edges_present, connected, no_extra_lines, parallel_and_proportionate)) else 0
 
     return {
@@ -755,6 +776,7 @@ def _score_bed_copy(result: dict) -> dict:
                 "extraPointRatio": round(extra_point_ratio, 3),
                 "sourceAspectRatio": round(aspect_ratio, 3),
                 "referenceAspectRatio": round(reference_aspect_ratio, 3),
+                "aspectRatioRelative": round(aspect_ratio_relative, 3),
                 "horizontalRunCount": len(horizontal_runs),
                 "verticalRunCount": len(vertical_runs),
                 "diagonalRunCount": len(diagonal_runs),

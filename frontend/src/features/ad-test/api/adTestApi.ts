@@ -6,11 +6,12 @@ import type {
   TestBattery,
   TestStage,
 } from "@features/ad-test/types/adTest";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { API_BASE } from "@shared/config";
 import { FRONTEND_ONLY } from "@shared/devMode";
 
 function getAuthTokenOrThrow() {
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (!token) {
     throw new Error("Not signed in. Please log in first.");
   }
@@ -36,6 +37,7 @@ type StartAdTestSessionResponse = {
 };
 
 export type StartAdTestSessionMetadata = {
+  patientName?: string;
   age?: number;
   gender?: string;
   educationYears?: number;
@@ -43,6 +45,8 @@ export type StartAdTestSessionMetadata = {
   testBattery?: string;
   hearingVisionNote?: string;
   testEnvironment?: string;
+  orientationLocationName?: string;
+  orientationLocationCity?: string;
   consentRecording?: boolean;
   notes?: string;
 };
@@ -227,4 +231,44 @@ export async function uploadAudio(audio: Blob, stage: TestStage): Promise<void> 
     const text = await res.text();
     throw new Error(`Failed to upload audio: ${res.status} ${text}`);
   }
+}
+
+export async function submitAdTestAudioInBackground(payload: {
+  audio: Blob;
+  stage: TestStage;
+  sessionId?: string;
+  promptMode?: "screening" | "companion";
+  systemPromptOverride?: string;
+  submissionMeta?: Record<string, unknown>;
+}): Promise<void> {
+  ensureBackendAvailable();
+
+  const formData = new FormData();
+  formData.append("audio", payload.audio, "recording.webm");
+  formData.append("deviceLabel", "browser");
+  formData.append("promptMode", payload.promptMode || "screening");
+  formData.append("systemPromptOverride", payload.systemPromptOverride || "");
+  formData.append("stage", String(payload.stage));
+  if (payload.submissionMeta) {
+    formData.append("submissionMeta", JSON.stringify(payload.submissionMeta));
+  }
+  if (payload.sessionId) {
+    formData.append("sessionId", payload.sessionId);
+  }
+
+  const res = await fetch(`${API_BASE}/api/v1/ad-test/audio/stream`, {
+    method: "POST",
+    headers: { ...getAuthHeaders() },
+    body: formData,
+  });
+
+  if (res.status === 401) {
+    throw new Error("Your session expired. Please log in again.");
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to submit ad test audio in background: ${res.status} ${text}`);
+  }
+
+  await res.text();
 }

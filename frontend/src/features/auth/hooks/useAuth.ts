@@ -5,13 +5,8 @@ import {
   register as registerApi,
   type AuthUser,
 } from "@features/auth/api/authApi";
-
-const TOKEN_KEY = "auth_token";
-const USER_KEY = "auth_user";
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
+import { getErrorMessage } from "@shared/errorUtils";
+import { AUTH_TOKEN_KEY, AUTH_USER_KEY } from "@shared/storageKeys";
 
 export function useAuth() {
   const [token, setToken] = useState("");
@@ -21,8 +16,8 @@ export function useAuth() {
   const isAuthenticated = Boolean(token && currentUser);
 
   const logout = useCallback(() => {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
     setToken("");
     setCurrentUser(null);
     setAuthError("");
@@ -36,8 +31,8 @@ export function useAuth() {
         const data = await loginApi(username, password);
         setToken(data.token);
         setCurrentUser(data.user);
-        localStorage.setItem(TOKEN_KEY, data.token);
-        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
         return true;
       } catch (error: unknown) {
         setAuthError(getErrorMessage(error, "Login failed."));
@@ -60,8 +55,8 @@ export function useAuth() {
           const loginData = await loginApi(username, password);
           setToken(loginData.token);
           setCurrentUser(loginData.user);
-          localStorage.setItem(TOKEN_KEY, loginData.token);
-          localStorage.setItem(USER_KEY, JSON.stringify(loginData.user));
+          localStorage.setItem(AUTH_TOKEN_KEY, loginData.token);
+          localStorage.setItem(AUTH_USER_KEY, JSON.stringify(loginData.user));
           return true;
         }
 
@@ -77,8 +72,8 @@ export function useAuth() {
 
         setToken(data.token);
         setCurrentUser(user);
-        localStorage.setItem(TOKEN_KEY, data.token);
-        localStorage.setItem(USER_KEY, JSON.stringify(user));
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
         return true;
       } catch (error: unknown) {
         setAuthError(getErrorMessage(error, "Registration failed."));
@@ -92,7 +87,7 @@ export function useAuth() {
   );
 
   const bootstrapAuth = useCallback(async () => {
-    const storedToken = localStorage.getItem(TOKEN_KEY) || "";
+    const storedToken = localStorage.getItem(AUTH_TOKEN_KEY) || "";
     if (!storedToken) {
       setAuthLoading(false);
       return;
@@ -103,7 +98,7 @@ export function useAuth() {
     try {
       const data = await getMe(storedToken);
       setCurrentUser(data.user);
-      localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user));
     } catch {
       logout();
     } finally {

@@ -6,13 +6,10 @@ import type {
   MutableRefObject,
 } from "react";
 import { API_BASE } from "@shared/config";
+import { getErrorMessage } from "@shared/errorUtils";
 import { requestFullTts, streamSSE } from "@features/chat/api/chatApi";
 import { resolveAudioUrl, uid } from "@features/chat/utils/chatUtils";
 import type { ChatMsg } from "@features/chat/types/chat";
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
 
 type UseTextChatParams = {
   currentSessionId: string;

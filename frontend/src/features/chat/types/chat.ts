@@ -58,5 +58,22 @@ export type StreamEvent =
       index?: number;
     }
   | { type: "audio_done" }
-  | { type: "done" }
+  | {
+      type: "done";
+      stage?: number;
+      stageComplete?: boolean;
+      suppressAssistantPlaceholder?: boolean;
+      serialSevens?: {
+        mode?: "serial_sevens";
+        action?: "replay_guidance" | "continue_listening" | "complete" | "give_up";
+        heardNumbers?: number[];
+        acceptedNumbers?: number[];
+        validCount?: number;
+        repeatUsed?: boolean;
+        isComplete?: boolean;
+        classification?: "noise" | "number" | "question" | "give_up";
+        shouldAdvanceStage?: boolean;
+        transcript?: string;
+      } | null;
+    }
   | { type: "error"; message?: string };

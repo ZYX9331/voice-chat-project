@@ -1,4 +1,5 @@
 import json
+import re
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -20,14 +21,35 @@ from app.core.storage import (
 from app.core.utils import make_message, make_session, make_session_id, now_iso
 from app.features.audio.service import safe_storage_name
 from app.features.ad_test.moca_drawing_scoring import (
-    build_moca_drawing_report,
     score_moca_drawing_result,
+)
+from app.features.ad_test.moca_scoring import (
+    build_moca_full_report,
+    score_moca_stage,
+)
+from app.features.ad_test.serial_sevens import (
+    SERIAL_SEVENS_TARGET_COUNT,
+    classify_serial_sevens_text,
 )
 from app.features.ad_test.scoring import build_final_report, score_stage
 from app.features.ad_test.stage3_bank import build_stage3_snapshot
 
 _VALID_STAGE_RANGE = range(1, 12)
 _MOCA_BATTERY = "moca-8.3-mandarin"
+_SERIAL_SEVENS_CH_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
 
 
 def _build_ad_test_title(patient_id: str) -> str:
@@ -110,6 +132,119 @@ def _ensure_stage3_state(ad_test: dict) -> tuple[dict, dict]:
     responses.setdefault("vigilance", None)
     responses.setdefault("serial_sevens", None)
     return snapshot, responses
+
+
+def _parse_serial_chinese_number(token: str) -> int | None:
+    token = (token or "").strip()
+    if not token:
+        return None
+    if all(ch in _SERIAL_SEVENS_CH_DIGITS for ch in token):
+        digits = [_SERIAL_SEVENS_CH_DIGITS[ch] for ch in token]
+        value = 0
+        for digit in digits:
+            value = value * 10 + digit
+        return value
+    if "十" not in token:
+        return None
+    parts = token.split("十", 1)
+    if len(parts) != 2:
+        return None
+    left, right = parts
+    if left == "":
+        tens = 1
+    elif len(left) == 1 and left in _SERIAL_SEVENS_CH_DIGITS:
+        tens = _SERIAL_SEVENS_CH_DIGITS[left]
+    else:
+        return None
+    if right == "":
+        ones = 0
+    elif len(right) == 1 and right in _SERIAL_SEVENS_CH_DIGITS:
+        ones = _SERIAL_SEVENS_CH_DIGITS[right]
+    else:
+        return None
+    return tens * 10 + ones
+
+
+def _extract_serial_numbers(text: str) -> list[int]:
+    if not text:
+        return []
+    values: list[int] = []
+    for raw in re.findall(r"\d{1,4}", text):
+        try:
+            values.append(int(raw))
+        except Exception:
+            continue
+    if values:
+        return values
+    for token in re.findall(r"[零〇一二两三四五六七八九十]{1,4}", text):
+        value = _parse_serial_chinese_number(token)
+        if value is not None:
+            values.append(value)
+    return values
+
+
+def update_moca_serial_sevens_runtime(
+    operator_user_id: str,
+    transcript: str,
+) -> dict | None:
+    data = load_ad_test_store()
+    session = _get_active_session_for_user(data, operator_user_id)
+    if not session:
+        return None
+
+    ad_test = _ensure_ad_test_payload(session)
+    runtime = ad_test.get("serialSevensRuntime")
+    if not isinstance(runtime, dict):
+        runtime = {}
+        ad_test["serialSevensRuntime"] = runtime
+
+    heard_numbers = runtime.get("heardNumbers")
+    if not isinstance(heard_numbers, list):
+        heard_numbers = []
+    repeat_used = bool(runtime.get("repeatUsed"))
+
+    classification, parsed_numbers = classify_serial_sevens_text(transcript)
+    accepted_numbers: list[int] = []
+    if classification == "number":
+        for value in parsed_numbers:
+            if len(heard_numbers) >= SERIAL_SEVENS_TARGET_COUNT:
+                break
+            heard_numbers.append(value)
+            accepted_numbers.append(value)
+
+    is_complete = len(heard_numbers) >= SERIAL_SEVENS_TARGET_COUNT
+    if is_complete:
+        action = "complete"
+    elif classification == "question" and not repeat_used:
+        repeat_used = True
+        action = "replay_guidance"
+    elif classification == "give_up":
+        action = "give_up"
+    else:
+        action = "continue_listening"
+    should_advance_stage = is_complete or classification == "give_up"
+
+    runtime["heardNumbers"] = heard_numbers
+    runtime["repeatUsed"] = repeat_used
+    runtime["updatedAt"] = now_iso()
+    runtime["isComplete"] = is_complete
+    runtime["classification"] = classification
+    runtime["shouldAdvanceStage"] = should_advance_stage
+    runtime["lastTranscript"] = (transcript or "").strip()
+    runtime["lastParsedNumbers"] = parsed_numbers
+
+    _persist_ad_test_session(data, session, operator_user_id)
+
+    return {
+        "action": action,
+        "heardNumbers": list(heard_numbers),
+        "acceptedNumbers": accepted_numbers,
+        "validCount": len(heard_numbers),
+        "repeatUsed": repeat_used,
+        "isComplete": is_complete,
+        "classification": classification,
+        "shouldAdvanceStage": should_advance_stage,
+    }
 
 
 def _find_stage3_digit_span_trial(snapshot: dict, trial_id: str) -> dict | None:
@@ -202,13 +337,58 @@ def _set_stage_result(
     return entry
 
 
-def _finalize_stage_state(session: dict, stage: int):
+def _merge_stage_result_fields(
+    ad_test: dict,
+    stage: int,
+    fields: dict,
+    *,
+    track_hint: str = "trackA",
+) -> dict:
+    results = _ensure_ad_test_results(ad_test)
+    stage_key = str(stage)
+    track_a_entry = results.setdefault("trackA", {}).get(stage_key)
+    track_b_entry = results.setdefault("trackB", {}).get(stage_key)
+
+    target_track = "trackA"
+    target_entry = None
+    if isinstance(track_a_entry, dict):
+        target_track = "trackA"
+        target_entry = track_a_entry
+    elif isinstance(track_b_entry, dict):
+        target_track = "trackB"
+        target_entry = track_b_entry
+    elif track_hint in {"trackA", "trackB"}:
+        target_track = track_hint
+
+    if not isinstance(target_entry, dict):
+        target_entry = {
+            "stage": stage,
+            "result": {},
+            "updatedAt": now_iso(),
+            "track": target_track,
+        }
+        results.setdefault(target_track, {})[stage_key] = target_entry
+    else:
+        target_entry["track"] = target_track
+
+    result = target_entry.get("result")
+    if not isinstance(result, dict):
+        result = {}
+        target_entry["result"] = result
+
+    for key, value in fields.items():
+        result[key] = value
+    target_entry["updatedAt"] = now_iso()
+    return target_entry
+
+
+def _finalize_stage_state(session: dict, stage: int, *, mark_complete: bool = False):
     ad_test = _ensure_ad_test_payload(session)
     ad_test["stage"] = stage
-    if stage >= _get_total_stages(ad_test):
+    if mark_complete and stage >= _get_total_stages(ad_test):
         ad_test["isActive"] = False
         final_report = (
-            build_moca_drawing_report(ad_test)
+            build_moca_full_report(ad_test, session.get("messages") or [])
             if _get_test_battery(ad_test) == _MOCA_BATTERY
             else build_final_report(ad_test)
         )
@@ -415,6 +595,31 @@ def _build_session_detail(session: dict) -> dict:
     }
 
 
+_ADMIN_DETAIL_TEXT_LIMIT = 4000
+
+
+def _compact_admin_detail_value(value, key_path: tuple[str, ...] = ()):
+    if key_path and key_path[-1] == "svgContent":
+        return value
+    if isinstance(value, str):
+        if len(value) <= _ADMIN_DETAIL_TEXT_LIMIT:
+            return value
+        omitted = len(value) - _ADMIN_DETAIL_TEXT_LIMIT
+        return f"{value[:_ADMIN_DETAIL_TEXT_LIMIT]}\n... [truncated {omitted} chars for admin display]"
+    if isinstance(value, list):
+        return [_compact_admin_detail_value(item, key_path) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _compact_admin_detail_value(item, (*key_path, str(key)))
+            for key, item in value.items()
+        }
+    return value
+
+
+def _build_admin_session_detail(session: dict) -> dict:
+    return _compact_admin_detail_value(_build_session_detail(session))
+
+
 def _append_stage_memory(ad_test: dict, stage: int, result: dict):
     memory = ad_test.setdefault("stageMemory", [])
     if not isinstance(memory, list):
@@ -509,6 +714,31 @@ def get_active_ad_test_session(operator_user_id: str) -> dict | None:
     return _get_active_session_for_user(data, operator_user_id)
 
 
+def merge_ad_test_runtime_fields(
+    operator_user_id: str,
+    fields: dict,
+    *,
+    session_id: str | None = None,
+) -> dict | None:
+    if not isinstance(fields, dict) or not fields:
+        return None
+
+    data = load_ad_test_store()
+    session = (
+        _get_ad_test_session(data, operator_user_id, session_id)
+        if session_id
+        else _get_active_session_for_user(data, operator_user_id)
+    )
+    if not session:
+        return None
+
+    ad_test = _ensure_ad_test_payload(session)
+    for key, value in fields.items():
+        ad_test[key] = value
+    _persist_ad_test_session(data, session, operator_user_id)
+    return _build_session_detail(session)
+
+
 def _mark_previous_session_inactive(data: dict, operator_user_id: str):
     session = _get_active_session_for_user(data, operator_user_id)
     if not session:
@@ -521,7 +751,7 @@ def _mark_previous_session_inactive(data: dict, operator_user_id: str):
 
 def _validate_stage(stage: int):
     if stage not in _VALID_STAGE_RANGE:
-        raise ValueError("stage must be between 1 and 7")
+        raise ValueError("stage must be between 1 and 11")
 
 
 def start_ad_test_session(
@@ -585,7 +815,7 @@ def get_any_ad_test_session_detail(session_id: str) -> dict | None:
     session = _get_any_ad_test_session(data, session_id)
     if not session:
         return None
-    return _build_session_detail(session)
+    return _build_admin_session_detail(session)
 
 
 def get_stage3_snapshot(
@@ -737,7 +967,7 @@ def get_ad_test_report(
     results = _ensure_ad_test_results(ad_test)
     if not results.get("finalReport"):
         final_report = (
-            build_moca_drawing_report(ad_test)
+            build_moca_full_report(ad_test, session.get("messages") or [])
             if _get_test_battery(ad_test) == _MOCA_BATTERY
             else build_final_report(ad_test)
         )
@@ -764,7 +994,7 @@ def get_any_ad_test_report(session_id: str) -> dict | None:
     results = _ensure_ad_test_results(ad_test)
     if not results.get("finalReport"):
         final_report = (
-            build_moca_drawing_report(ad_test)
+            build_moca_full_report(ad_test, session.get("messages") or [])
             if _get_test_battery(ad_test) == _MOCA_BATTERY
             else build_final_report(ad_test)
         )
@@ -793,26 +1023,23 @@ def get_ad_test_model_history(
     if not session:
         return []
     history = []
-    stage_memory = (session.get("adTest") or {}).get("stageMemory") or []
-    if stage_memory:
-        memory_lines = []
-        for item in stage_memory:
-            item_stage = item.get("stage")
-            if stage is not None and isinstance(item_stage, int) and item_stage >= stage:
-                continue
-            summary = (item.get("summary") or "").strip()
-            if summary:
-                memory_lines.append(f"Stage {item_stage}: {summary}")
-        if memory_lines:
-            history.append(
-                {
-                    "role": "system",
-                    "content": "Previous stage memory for continuity:\n" + "\n".join(memory_lines),
-                }
-            )
+    stage_uploads = ((session.get("adTest") or {}).get("audioUploads") or [])
+    stage_by_message_id: dict[str, int] = {}
+    for upload in stage_uploads:
+        message_id = str(upload.get("messageId") or "").strip()
+        upload_stage = upload.get("stage")
+        if message_id and isinstance(upload_stage, int):
+            stage_by_message_id[message_id] = upload_stage
+
+    current_pair_stage: int | None = None
     for item in (session.get("messages") or [])[-max_items:]:
         role = item.get("role")
         text = (item.get("text") or "").strip()
+        if role == "user":
+            message_id = str(item.get("id") or "").strip()
+            current_pair_stage = stage_by_message_id.get(message_id)
+        if stage is not None and current_pair_stage != stage:
+            continue
         if role in ("user", "assistant") and text:
             history.append({"role": role, "content": text})
     return history
@@ -823,6 +1050,7 @@ def record_ad_test_chat_turn(
     session_id: str,
     user_message: dict,
     assistant_text: str,
+    assistant_meta: dict | None = None,
     system_prompt_snapshot: str | None = None,
 ) -> dict | None:
     data = load_ad_test_store()
@@ -834,7 +1062,7 @@ def record_ad_test_chat_turn(
         user_message["createdAt"] = now_iso()
     session.setdefault("messages", [])
     session["messages"].append(user_message)
-    assistant_message = make_message("assistant", assistant_text)
+    assistant_message = make_message("assistant", assistant_text, assistant_meta)
     if system_prompt_snapshot:
         assistant_message["systemPromptSnapshot"] = system_prompt_snapshot
     session["messages"].append(assistant_message)
@@ -860,7 +1088,7 @@ def update_ad_test_auto_score(
     ad_test = _ensure_ad_test_payload(session)
     is_moca_stage = _get_test_battery(ad_test) == _MOCA_BATTERY
     if is_moca_stage and stage > 3:
-        scored = None
+        scored = score_moca_stage(stage, ad_test, session.get("messages") or [])
     elif stage == 3:
         snapshot, responses = _ensure_stage3_state(ad_test)
         scored = score_stage(
@@ -886,6 +1114,42 @@ def update_ad_test_auto_score(
     return _build_session_detail(session)
 
 
+def merge_ad_test_stage_result_fields(
+    operator_user_id: str,
+    stage: int,
+    fields: dict,
+    *,
+    session_id: str | None = None,
+    track_hint: str = "trackA",
+) -> dict | None:
+    _validate_stage(stage)
+    if not isinstance(fields, dict) or not fields:
+        return None
+
+    data = load_ad_test_store()
+    session = (
+        _get_ad_test_session(data, operator_user_id, session_id)
+        if session_id
+        else _get_active_session_for_user(data, operator_user_id)
+    )
+    if not session:
+        return None
+
+    ad_test = _ensure_ad_test_payload(session)
+    entry = _merge_stage_result_fields(ad_test, stage, fields, track_hint=track_hint)
+    _finalize_stage_state(session, stage)
+    patient_id = _persist_ad_test_session(data, session, operator_user_id)
+    upsert_ad_stage_result(
+        session_id=session.get("id"),
+        patient_id=patient_id,
+        stage=stage,
+        track=entry.get("track") if isinstance(entry.get("track"), str) else track_hint,
+        updated_at=entry.get("updatedAt") or now_iso(),
+        payload=entry,
+    )
+    return _build_session_detail(session)
+
+
 def complete_ad_test_stage(
     operator_user_id: str,
     stage: int,
@@ -903,9 +1167,8 @@ def complete_ad_test_stage(
 
     ad_test = _ensure_ad_test_payload(session)
     is_moca_stage = _get_test_battery(ad_test) == _MOCA_BATTERY
-    scored = None
     if is_moca_stage and stage > 3:
-        scored = None
+        scored = score_moca_stage(stage, ad_test, session.get("messages") or [])
     elif stage == 3:
         snapshot, responses = _ensure_stage3_state(ad_test)
         scored = score_stage(
@@ -928,7 +1191,7 @@ def complete_ad_test_stage(
         track, result = scored
         _set_stage_result(ad_test, stage, track, result, source="rule_based_fallback")
 
-    _finalize_stage_state(session, stage)
+    _finalize_stage_state(session, stage, mark_complete=True)
     _persist_ad_test_session(data, session, operator_user_id)
     return _build_session_detail(session)
 

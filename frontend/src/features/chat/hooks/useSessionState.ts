@@ -1,4 +1,5 @@
 ﻿import { useState } from "react";
+import { getErrorMessage } from "@shared/errorUtils";
 import type { MouseEvent } from "react";
 import type { ChatMsg, SessionMeta } from "@features/chat/types/chat";
 import {
@@ -6,10 +7,6 @@ import {
   fetchSessionDetail,
   fetchSessions,
 } from "@features/chat/api/chatApi";
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
 
 type UseSessionStateParams = {
   isUploading: boolean;

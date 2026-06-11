@@ -7,6 +7,7 @@ type MocaStageFrameProps = {
   description: string;
   children: ReactNode;
   footer?: ReactNode;
+  headerAside?: ReactNode;
 };
 
 export default function MocaStageFrame({
@@ -16,33 +17,37 @@ export default function MocaStageFrame({
   description,
   children,
   footer,
+  headerAside,
 }: MocaStageFrameProps) {
   return (
-    <section className="mx-auto flex min-h-0 flex-1 w-full max-w-6xl flex-col px-4 py-6">
-      <header className="mb-5 flex items-start justify-between gap-4">
+    <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 py-3">
+      <header className="mb-3 flex items-start justify-between gap-4">
         <div>
           <div className="text-sm font-medium uppercase tracking-[0.22em] text-slate-400">
             MoCA 8.3
           </div>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+          <h2 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">
             第 {stage} 题
           </h2>
-          <p className="mt-2 text-sm text-slate-600">{description}</p>
+          <p className="mt-1 text-sm text-slate-600">{description}</p>
         </div>
-        <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50 px-5 py-3 text-right text-slate-600 shadow-sm">
-          <div className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">
-            当前题目
+
+        {headerAside ?? (
+          <div className="rounded-[1.5rem] border border-slate-200 bg-slate-50 px-4 py-2 text-right text-slate-600 shadow-sm">
+            <div className="text-xs font-medium uppercase tracking-[0.2em] text-slate-400">
+              当前题目
+            </div>
+            <div className="mt-0.5 text-lg font-semibold text-slate-900">{title}</div>
+            <div className="mt-0.5 text-sm">
+              {stage} / {totalStages}
+            </div>
           </div>
-          <div className="mt-1 text-lg font-semibold text-slate-900">{title}</div>
-          <div className="mt-1 text-sm">
-            {stage} / {totalStages}
-          </div>
-        </div>
+        )}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-5">{children}</div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3">{children}</div>
 
-      {footer ? <div className="mt-6">{footer}</div> : null}
+      {footer ? <div className="mt-auto">{footer}</div> : null}
     </section>
   );
 }

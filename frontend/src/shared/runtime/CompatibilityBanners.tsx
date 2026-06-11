@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 
 export default function CompatibilityBanners() {
@@ -6,15 +7,50 @@ export default function CompatibilityBanners() {
     coarsePointer,
     dismissAudioAutoplayBlocked,
     isOnline,
+    microphoneError,
+    microphonePermitted,
     networkQuality,
+    requestMicrophone,
     shouldSuggestLandscape,
     unlockAudio,
   } = useCompatibility();
+  const [slowNetworkDismissed, setSlowNetworkDismissed] = useState(false);
+  const [microphoneErrorDismissed, setMicrophoneErrorDismissed] = useState(false);
 
   const showSlowNetwork = isOnline && networkQuality === "slow";
   const showAudioUnlock = coarsePointer && audioAutoplayBlocked;
+  const showMicPrompt = coarsePointer && isOnline && !microphonePermitted;
+  const showMicError =
+    coarsePointer && isOnline && !microphonePermitted && microphoneError != null;
+  const showSlowNetworkBanner = showSlowNetwork && !slowNetworkDismissed;
+  const showMicErrorBanner = showMicError && !microphoneErrorDismissed;
+  const hideBanners =
+    typeof document !== "undefined" &&
+    document.body.dataset.hideCompatibilityBanners === "true";
 
-  if (!shouldSuggestLandscape && !showSlowNetwork && isOnline && !showAudioUnlock) {
+  useEffect(() => {
+    if (!showSlowNetwork) {
+      setSlowNetworkDismissed(false);
+    }
+  }, [showSlowNetwork]);
+
+  useEffect(() => {
+    if (!showMicError) {
+      setMicrophoneErrorDismissed(false);
+      return;
+    }
+    setMicrophoneErrorDismissed(false);
+  }, [microphoneError, showMicError]);
+
+  if (
+    hideBanners ||
+    (!shouldSuggestLandscape &&
+      !showSlowNetworkBanner &&
+      isOnline &&
+      !showAudioUnlock &&
+      !showMicPrompt &&
+      !showMicErrorBanner)
+  ) {
     return null;
   }
 
@@ -29,9 +65,19 @@ export default function CompatibilityBanners() {
         </div>
       ) : null}
 
-      {showSlowNetwork ? (
+      {showSlowNetworkBanner ? (
         <div className="compatibility-banner soft">
-          <div className="compatibility-banner-title">当前网络较慢</div>
+          <div className="compatibility-banner-head">
+            <div className="compatibility-banner-title">当前网络较慢</div>
+            <button
+              type="button"
+              className="compatibility-banner-close"
+              onClick={() => setSlowNetworkDismissed(true)}
+              aria-label="收起网络慢提示"
+            >
+              收起
+            </button>
+          </div>
           <div className="compatibility-banner-copy">
             建议等待音频和历史加载完成后再继续操作，避免重复点击或重复提交。
           </div>
@@ -66,6 +112,44 @@ export default function CompatibilityBanners() {
             </button>
             <button type="button" className="ghost" onClick={dismissAudioAutoplayBlocked}>
               关闭提示
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {showMicErrorBanner ? (
+        <div className="compatibility-banner warning">
+          <div className="compatibility-banner-head">
+            <div className="compatibility-banner-title">麦克风不可用</div>
+            <button
+              type="button"
+              className="compatibility-banner-close"
+              onClick={() => setMicrophoneErrorDismissed(true)}
+              aria-label="收起麦克风告警"
+            >
+              收起
+            </button>
+          </div>
+          <div className="compatibility-banner-copy">{microphoneError}</div>
+        </div>
+      ) : null}
+
+      {showMicPrompt && !showMicError ? (
+        <div className="compatibility-banner action">
+          <div>
+            <div className="compatibility-banner-title">需要麦克风权限</div>
+            <div className="compatibility-banner-copy">
+              语音测试需要访问麦克风。点击下方按钮后，浏览器会弹出权限请求。
+            </div>
+          </div>
+          <div className="compatibility-banner-actions">
+            <button
+              type="button"
+              onClick={() => {
+                void requestMicrophone();
+              }}
+            >
+              授权麦克风
             </button>
           </div>
         </div>

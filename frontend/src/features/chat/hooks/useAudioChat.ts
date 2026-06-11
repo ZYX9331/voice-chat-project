@@ -1,12 +1,22 @@
 ﻿import { useEffect } from "react";
 import { API_BASE } from "@shared/config";
+import { getErrorMessage } from "@shared/errorUtils";
 import { requestFullTts, streamSSE } from "@features/chat/api/chatApi";
 import { resolveAudioUrl, uid } from "@features/chat/utils/chatUtils";
 import type { ChatMsg } from "@features/chat/types/chat";
+import type { StreamEvent } from "@features/chat/types/chat";
 import type { Dispatch, SetStateAction } from "react";
 
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
+function getFriendlyAudioErrorMessage(message?: string) {
+  const raw = (message || "").trim();
+  if (!raw) return "未知错误";
+  if (
+    raw.includes("AUC recognize failed: code=20000003") ||
+    raw.includes("no valid speech in audio")
+  ) {
+    return "没有听到清晰语音，请点击重试，并在开始后直接说出答案。";
+  }
+  return raw;
 }
 
 type UseAudioChatParams = {
@@ -27,7 +37,17 @@ type UseAudioChatParams = {
   promptMode: "screening" | "companion";
   systemPromptOverride: string;
   stage?: number;
-  onStreamDone?: () => void;
+  interactionMode?: string;
+  transcriptText?: string | null;
+  segmentMeta?: Array<{
+    segmentIndex: number;
+    segmentStartAt: number;
+    segmentEndAt: number | null;
+    stopReason: string;
+    isSystemInterrupted: boolean;
+  }> | null;
+  onStreamDone?: (event: Extract<StreamEvent, { type: "done" }>) => void;
+  onStreamError?: (event?: Extract<StreamEvent, { type: "error" }>) => void;
   setCurrentSessionPromptMode: (mode: string) => void;
   setCurrentSessionUnansweredCount?: (value: number) => void;
 };
@@ -50,7 +70,11 @@ export function useAudioChat({
   promptMode,
   systemPromptOverride,
   stage,
+  interactionMode,
+  transcriptText,
+  segmentMeta,
   onStreamDone,
+  onStreamError,
   setCurrentSessionPromptMode,
   setCurrentSessionUnansweredCount,
 }: UseAudioChatParams) {
@@ -101,6 +125,15 @@ export function useAudioChat({
         form.append("systemPromptOverride", systemPromptOverride);
         if (stage != null) {
           form.append("stage", String(stage));
+        }
+        if (interactionMode) {
+          form.append("interactionMode", interactionMode);
+        }
+        if (transcriptText) {
+          form.append("transcriptText", transcriptText);
+        }
+        if (segmentMeta) {
+          form.append("segmentMeta", JSON.stringify(segmentMeta));
         }
 
         await streamSSE(
@@ -154,7 +187,7 @@ export function useAudioChat({
 
             if (event.type === "done") {
               streamSucceeded = true;
-              if (!assistantText.trim()) {
+              if (!assistantText.trim() && !event.suppressAssistantPlaceholder) {
                 setMessages((prev) =>
                   prev.map((m) =>
                     m.id === assistantMsgId
@@ -163,19 +196,20 @@ export function useAudioChat({
                   )
                 );
               }
-              onStreamDone?.();
+              onStreamDone?.(event);
               setBackendStatus("后端：已返回结果 ✅");
               return;
             }
 
             if (event.type === "error") {
+              onStreamError?.(event);
               setBackendStatus("后端：请求失败 ❌");
               setMessages((prev) =>
                 prev.map((m) =>
                   m.id === assistantMsgId
                     ? {
                         ...m,
-                        text: `调用失败：${event.message ?? "未知错误"}`,
+                        text: `调用失败：${getFriendlyAudioErrorMessage(event.message)}`,
                         localOnly: true,
                       }
                     : m
@@ -208,13 +242,16 @@ export function useAudioChat({
       } catch (error: unknown) {
         if (cancelled) return;
 
+        onStreamError?.();
         setBackendStatus("后端：请求失败 ❌");
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantMsgId
               ? {
                   ...m,
-                  text: `调用失败：${getErrorMessage(error, "未知错误")}`,
+                  text: `调用失败：${getFriendlyAudioErrorMessage(
+                    getErrorMessage(error, "未知错误")
+                  )}`,
                   localOnly: true,
                 }
               : m

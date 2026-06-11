@@ -68,4 +68,42 @@ export interface DrawingArtifactPayload {
   svgContent: string;
   backgroundAssetPath?: string;
   durationMs: number;
+  viewport?: {
+    canvasWidth: number;
+    canvasHeight: number;
+    background?: {
+      sourceWidth: number;
+      sourceHeight: number;
+      fit: "contain" | "cover" | "stretch";
+      placement: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      };
+    };
+  };
 }
+
+export type AdTestAudioInteractionMode = "serial_sevens";
+
+export interface AdTestAudioReadyOptions {
+  shouldAdvanceStage?: boolean;
+  advanceImmediately?: boolean;
+  skipAudioUpload?: boolean;
+  interactionMode?: AdTestAudioInteractionMode;
+  transcriptText?: string;
+  _submissionMeta?: Record<string, unknown>;
+  _segmentMeta?: Array<{
+    segmentIndex: number;
+    segmentStartAt: number;
+    segmentEndAt: number | null;
+    stopReason: string;
+    isSystemInterrupted: boolean;
+  }>;
+}
+
+export type AdTestAudioReadyHandler = (
+  blob: Blob,
+  options?: AdTestAudioReadyOptions
+) => Promise<void> | void;

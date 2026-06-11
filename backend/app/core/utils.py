@@ -31,13 +31,16 @@ def shorten_title(text: str, max_len: int = 26) -> str:
     return text[:max_len] + ("…" if len(text) > max_len else "")
 
 
-def make_message(role: str, text: str) -> dict:
-    return {
+def make_message(role: str, text: str, extra: dict | None = None) -> dict:
+    message = {
         "id": uuid.uuid4().hex,
         "role": role,
         "text": text,
         "createdAt": now_iso(),
     }
+    if extra:
+        message.update(extra)
+    return message
 
 
 def make_user_message(

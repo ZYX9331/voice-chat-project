@@ -13,9 +13,10 @@ from app.features.auth.service import (
 )
 from app.features.audio.service import (
     require_auc_env,
+    require_sauc_env,
     ensure_ffmpeg,
     convert_webm_to_wav,
-    auc_submit_and_query,
+    transcribe_wav_with_fallback,
     build_audio_paths,
     persist_uploaded_audio,
     build_public_audio_urls,
@@ -31,6 +32,11 @@ from app.features.chat.service import (
     generate_reply_with_memory as generate_reply_with_memory_service,
     resolve_system_prompt,
     require_ark_env,
+)
+from app.features.chat.structured_reply import (
+    build_structured_reply_meta,
+    extract_streamed_patient_text,
+    parse_structured_reply,
 )
 from app.core.config import (
     ARK_MODEL,
@@ -94,6 +100,7 @@ def get_router(store_lock):
         user_id: str,
         user_message: dict,
         assistant_text: str,
+        assistant_meta: dict | None = None,
         prompt_mode: str | None = None,
         system_prompt_snapshot: str | None = None,
     ) -> dict | None:
@@ -103,6 +110,7 @@ def get_router(store_lock):
                 user_id,
                 user_message,
                 assistant_text,
+                assistant_meta=assistant_meta,
                 prompt_mode=prompt_mode,
                 system_prompt_snapshot=system_prompt_snapshot,
             )
@@ -231,6 +239,7 @@ def get_router(store_lock):
     ):
         user = require_user(authorization)
         require_auc_env()
+        require_sauc_env()
         require_ark_env()
         ensure_ffmpeg()
 
@@ -266,7 +275,10 @@ def get_router(store_lock):
                 public_wav_url, extract_bearer_token(authorization)
             )
 
-            final_text, asr_debug = await auc_submit_and_query(wav_path)
+            final_text, asr_debug = await transcribe_wav_with_fallback(
+                wav_path,
+                language="zh-CN",
+            )
             final_text = (final_text or "").strip()
             if not final_text:
                 final_text = "（未识别到清晰语音）"
@@ -283,11 +295,12 @@ def get_router(store_lock):
                 session_id=sid,
                 user_text=final_text,
                 history_provider=lambda session_id: get_model_history(session_id, user.get("id")),
-                append_chat_turn_func=lambda session_id, user_message, assistant_text: append_chat_turn(
+                append_chat_turn_func=lambda session_id, user_message, assistant_text, assistant_meta: append_chat_turn(
                     session_id,
                     user.get("id"),
                     user_message,
                     assistant_text,
+                    assistant_meta,
                     prompt_mode=prompt_mode,
                     system_prompt_snapshot=system_prompt,
                 ),
@@ -400,8 +413,10 @@ def get_router(store_lock):
 
         async def event_stream():
             assistant_parts: list[str] = []
+            streamed_patient_text = ""
             try:
                 require_auc_env()
+                require_sauc_env()
                 require_ark_env()
                 ensure_ffmpeg()
 
@@ -417,7 +432,10 @@ def get_router(store_lock):
                     public_wav_url, extract_bearer_token(authorization)
                 )
 
-                final_text, asr_debug = await auc_submit_and_query(wav_path)
+                final_text, asr_debug = await transcribe_wav_with_fallback(
+                    wav_path,
+                    language="zh-CN",
+                )
                 final_text = (final_text or "").strip()
                 if not final_text:
                     final_text = "（未识别到清晰语音）"
@@ -443,9 +461,27 @@ def get_router(store_lock):
                 )
                 async for delta in iter_ark_stream_service(messages):
                     assistant_parts.append(delta)
-                    yield sse_event({"type": "delta", "content": delta})
+                    patient_text = extract_streamed_patient_text("".join(assistant_parts))
+                    if not patient_text:
+                        continue
+                    if patient_text.startswith(streamed_patient_text):
+                        streamed_delta = patient_text[len(streamed_patient_text) :]
+                    else:
+                        streamed_delta = patient_text
+                    if streamed_delta:
+                        streamed_patient_text = patient_text
+                        yield sse_event({"type": "delta", "content": streamed_delta})
 
-                assistant_text = "".join(assistant_parts).strip()
+                raw_assistant_text = "".join(assistant_parts).strip()
+                structured_reply = parse_structured_reply(raw_assistant_text)
+                assistant_text = structured_reply.patient_text
+                if assistant_text and assistant_text != streamed_patient_text:
+                    if assistant_text.startswith(streamed_patient_text):
+                        streamed_delta = assistant_text[len(streamed_patient_text) :]
+                    else:
+                        streamed_delta = assistant_text
+                    if streamed_delta:
+                        yield sse_event({"type": "delta", "content": streamed_delta})
 
                 user_message = make_user_message(
                     final_text,
@@ -460,6 +496,7 @@ def get_router(store_lock):
                     user.get("id"),
                     user_message,
                     assistant_text,
+                    assistant_meta=build_structured_reply_meta(structured_reply),
                     prompt_mode=prompt_mode,
                     system_prompt_snapshot=system_prompt,
                 )

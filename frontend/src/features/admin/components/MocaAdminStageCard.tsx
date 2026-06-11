@@ -1,6 +1,8 @@
 import { useState } from "react";
+import EditableStageScore from "@features/admin/components/EditableStageScore";
 
 type MocaAdminStageCardProps = {
+  sectionId?: string;
   stage: number;
   title: string;
   score: number;
@@ -10,12 +12,22 @@ type MocaAdminStageCardProps = {
   onScoreChange: (nextScore: number) => void;
 };
 
-function clampScore(value: number, maxScore: number) {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(maxScore, Math.round(value)));
+function extractSvgMarkupFromDataUrl(dataUrl: string) {
+  const marker = "data:image/svg+xml";
+  if (!dataUrl.startsWith(marker)) return null;
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) return null;
+  const payload = dataUrl.slice(commaIndex + 1);
+  try {
+    const decoded = decodeURIComponent(payload);
+    return decoded.trim().startsWith("<svg") ? decoded : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function MocaAdminStageCard({
+  sectionId,
   stage,
   title,
   score,
@@ -24,68 +36,33 @@ export default function MocaAdminStageCard({
   question,
   onScoreChange,
 }: MocaAdminStageCardProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [draftScore, setDraftScore] = useState(String(score));
-
-  const commitScore = () => {
-    const parsed = Number(draftScore);
-    onScoreChange(clampScore(parsed, maxScore));
-    setIsEditing(false);
-  };
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+  const svgMarkup = drawingUrl ? extractSvgMarkupFromDataUrl(drawingUrl) : null;
+  const shouldUseInlineSvg = Boolean(svgMarkup) && imageLoadFailed;
 
   return (
-    <article className="moca-admin-stage-card">
+    <article className="moca-admin-stage-card" id={sectionId}>
       <header className="moca-admin-stage-head">
         <div>
           <div className="moca-admin-stage-index">第 {stage} 题</div>
           <h4>{title}</h4>
         </div>
-        <div
-          className="moca-admin-stage-score"
-          onClick={() => {
-            if (isEditing) return;
-            setDraftScore(String(score));
-            setIsEditing(true);
-          }}
-          title="单击修改分数"
-        >
-          {isEditing ? (
-            <>
-              <input
-                autoFocus
-                type="number"
-                inputMode="numeric"
-                min={0}
-                max={maxScore}
-                step={1}
-                value={draftScore}
-                onChange={(event) => setDraftScore(event.target.value)}
-                onBlur={commitScore}
-                onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") commitScore();
-                  if (event.key === "Escape") {
-                    setDraftScore(String(score));
-                    setIsEditing(false);
-                  }
-                }}
-              />
-              <span>/{maxScore}</span>
-            </>
-          ) : (
-            <>
-              <strong>{score}</strong>
-              <span>/{maxScore}</span>
-            </>
-          )}
-        </div>
+        <EditableStageScore score={score} maxScore={maxScore} onScoreChange={onScoreChange} />
       </header>
 
       <div className="moca-admin-stage-question">{question}</div>
 
       <div className="moca-admin-stage-drawing">
         {drawingUrl ? (
-          <img src={drawingUrl} alt={`${title} 作答图`} />
+          shouldUseInlineSvg ? (
+            <div className="h-full w-full" dangerouslySetInnerHTML={{ __html: svgMarkup || "" }} />
+          ) : (
+            <img
+              src={drawingUrl}
+              alt={`${title} 作答图`}
+              onError={() => setImageLoadFailed(true)}
+            />
+          )
         ) : (
           <div className="moca-admin-stage-empty">暂无作答图</div>
         )}

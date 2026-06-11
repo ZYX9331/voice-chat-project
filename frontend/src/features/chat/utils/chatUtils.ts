@@ -1,9 +1,9 @@
 ﻿import { API_BASE } from "@shared/config";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
+import { uid } from "@shared/uid";
 import type { ChatMsg } from "@features/chat/types/chat";
 
-export function uid() {
-  return Math.random().toString(36).slice(2);
-}
+export { uid };
 
 export function formatTimeLabel(value?: string) {
   if (!value) return "";
@@ -42,7 +42,7 @@ export function resolveAudioUrl(url?: string) {
   if (url.startsWith("blob:")) return url;
   if (url.startsWith("http://") || url.startsWith("https://")) return url;
   const normalized = url.startsWith("/") ? `${API_BASE}${url}` : `${API_BASE}/${url.replace(/^\/+/, "")}`;
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (!token) return normalized;
   const needsToken =
     normalized.includes("/audio/") ||

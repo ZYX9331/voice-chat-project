@@ -1,0 +1,218 @@
+[
+  {
+    "id": "intake-welcome",
+    "filenameStem": "00-intake-welcome",
+    "title": "测试前确认页欢迎语",
+    "text": "您好，欢迎参加今天的测试。开始前，请先确认屏幕上的姓名和测试信息是否正确。测试共有几个小环节，我会一步一步带着您完成。有些题目可能稍有难度，不用紧张，尽力回答就好。准备好后，请点击“开始测试”。"
+  },
+  {
+    "id": "trail-making",
+    "filenameStem": "01-trail-making",
+    "title": "1. 交替连线",
+    "text": "数字和汉字都有各自的递增顺序。请您按照递增的顺序，从一个数字连到一个汉字，用一条连线交替连接这些数字和汉字。从这里开始，然后连线到汉字（一），然后连到数字②，这样连下去。最后连到这里。"
+  },
+  {
+    "id": "bed-copy",
+    "filenameStem": "02-bed-copy",
+    "title": "2. 视结构技能（床）",
+    "text": "按照左上示范图案，画个一样的图，要尽量画得一模一样。"
+  },
+  {
+    "id": "clock-drawing",
+    "filenameStem": "03-clock-drawing",
+    "title": "3. 视结构技能（钟）",
+    "text": "请您画一个时钟，标出时钟的全部数字，时钟指针显示时间为十点零五分。"
+  },
+  {
+    "id": "naming-1",
+    "filenameStem": "04-naming-1",
+    "title": "4. 命名：第一轮",
+    "text": "告诉我这种动物的名字。"
+  },
+  {
+    "id": "naming-2",
+    "filenameStem": "04-naming-2",
+    "title": "4. 命名：第二轮",
+    "text": "这个呢？"
+  },
+  {
+    "id": "naming-3",
+    "filenameStem": "04-naming-3",
+    "title": "4. 命名：第三轮",
+    "text": "那这个呢？"
+  },
+  {
+    "id": "memory-round-1",
+    "filenameStem": "05-memory-round-1",
+    "title": "5. 记忆：第一轮",
+    "text": "现在做一个记忆力测试。我会念出几个词，您要记住它们。请认真听。等我念完后，把您记住的词说出来，越多越好，不一定要按我念的顺序。"
+  },
+  {
+    "id": "memory-word-list-round-1",
+    "filenameStem": "05-memory-word-list-round-1",
+    "title": "5. 记忆：第一轮词表",
+    "text": "腿。棉布。学校。西红柿。白色。"
+  },
+  {
+    "id": "memory-round-2",
+    "filenameStem": "05-memory-round-2",
+    "title": "5. 记忆：第二轮",
+    "text": "我会把同样的词再读一遍，您努力记住它们。等我读完后，您把记住的词说出来。越多越好，包括上一次您已经说出来的词。"
+  },
+  {
+    "id": "memory-delay-reminder",
+    "filenameStem": "05-memory-delay-reminder",
+    "title": "5. 记忆：延迟提醒",
+    "text": "在这个测试的最后，我还会请您再把这些词回忆出来。"
+  },
+  {
+    "id": "digit-span-forward",
+    "filenameStem": "06-1-digit-span-forward",
+    "title": "6.1 正序数字广度",
+    "text": "我会读出一串数字。等我读完后，请您重复一遍，尽量准确。"
+  },
+  {
+    "id": "digit-span-forward-sequence",
+    "filenameStem": "06-1-digit-span-forward-sequence",
+    "title": "6.1 正序数字广度数字串",
+    "text": "二。四。八。一。五。"
+  },
+  {
+    "id": "digit-span-backward",
+    "filenameStem": "06-2-digit-span-backward",
+    "title": "6.2 逆序数字广度",
+    "text": "现在，我会读出另外一串数字。等我读完后，请您按照倒着的顺序重复一遍。"
+  },
+  {
+    "id": "digit-span-backward-sequence",
+    "filenameStem": "06-2-digit-span-backward-sequence",
+    "title": "6.2 逆序数字广度数字串",
+    "text": "四。二。七"
+  },
+  {
+    "id": "vigilance-intro",
+    "filenameStem": "06-3-vigilance-intro",
+    "title": "6.3 警觉性（引导语）",
+    "text": "我会读出一串数字。每次听到 1 的时候，您就点击下方的按钮。听到其他数字的时候，不要点击。"
+  },
+  {
+    "id": "vigilance",
+    "filenameStem": "06-3-vigilance",
+    "title": "6.3 警觉性",
+    "text": "五。二。一。三。九。四。一。一。八。零。六。二。一。五。一。九。四。五。一。一。一。四。一。九。零。五。一。一。二"
+  },
+  {
+    "id": "serial-sevens",
+    "filenameStem": "06-4-serial-sevens",
+    "title": "6.4 连续减 7",
+    "text": "现在，请您做一个计算题。从六十减去 7，得到的数再减 7，这样一直减下去，直到我说停。"
+  },
+  {
+    "id": "sentence-repetition-intro-1",
+    "filenameStem": "07-sentence-repetition-intro-1",
+    "title": "7. 复述句子：第一句引导",
+    "text": "我会读一句话。读完后，请您重复一遍，要一模一样。"
+  },
+  {
+    "id": "sentence-repetition-line-1",
+    "filenameStem": "07-sentence-repetition-line-1",
+    "title": "7. 复述句子：第一句正文",
+    "text": "这个孩子午夜后在公园遛他的狗。"
+  },
+  {
+    "id": "sentence-repetition-intro-2",
+    "filenameStem": "07-sentence-repetition-intro-2",
+    "title": "7. 复述句子：第二句引导",
+    "text": "现在，我会读另一句话。读完后，请您跟我重复一遍，要和我读出来的一模一样。"
+  },
+  {
+    "id": "sentence-repetition-line-2",
+    "filenameStem": "07-sentence-repetition-line-2",
+    "title": "7. 复述句子：第二句正文",
+    "text": "这位艺术家正好在展览的时候完成了他的画。"
+  },
+  {
+    "id": "verbal-fluency-intro",
+    "filenameStem": "08-verbal-fluency-intro",
+    "title": "8. 词语流畅性",
+    "text": "现在，请您讲出尽可能多的能够想到的蔬菜的名字。一分钟后我会叫停。您可以说任何想到的蔬菜。请准备好，开始。"
+  },
+  {
+    "id": "verbal-fluency-stop",
+    "filenameStem": "08-verbal-fluency-stop",
+    "title": "8. 词语流畅性：结束播报",
+    "text": "停。"
+  },
+  {
+    "id": "verbal-fluency-reminder",
+    "filenameStem": "08-verbal-fluency-reminder",
+    "title": "8. 词语流畅性：提示播报",
+    "text": "请继续说蔬菜的名字。"
+  },
+  {
+    "id": "abstraction-example-intro",
+    "filenameStem": "09-abstraction-example-intro",
+    "title": "9. 抽象思维：示例引导",
+    "text": "我告诉您两个词语。请告诉我，它们属于哪一类。"
+  },
+  {
+    "id": "abstraction-question-1",
+    "filenameStem": "09-abstraction-question-1",
+    "title": "9. 抽象思维：正式题 1",
+    "text": "我告诉你两个词语，请告诉我，它们属于哪一类。桔子，香蕉。"
+  },
+  {
+    "id": "abstraction-question-2",
+    "filenameStem": "09-abstraction-question-2",
+    "title": "9. 抽象思维：正式题 2",
+    "text": "现在您觉得，锤子和螺丝刀。"
+  },
+  {
+    "id": "abstraction-question-3",
+    "filenameStem": "09-abstraction-question-3",
+    "title": "9. 抽象思维：正式题 3",
+    "text": "哦，火柴和台灯。"
+  },
+  {
+    "id": "abstraction-hint",
+    "filenameStem": "09-abstraction-hint",
+    "title": "9. 抽象思维：提示语",
+    "text": "告诉我这些东西属于另外哪个类别"
+  },
+  {
+    "id": "abstraction-example-reveal",
+    "filenameStem": "09-abstraction-example-reveal",
+    "title": "9. 抽象思维：揭示答案",
+    "text": "它们都属于水果，对吧"
+  },
+  {
+    "id": "delayed-recall",
+    "filenameStem": "10-delayed-recall",
+    "title": "10. 延迟回忆",
+    "text": "之前，我给您读过的几个词，让您记住。现在您把能记得的词都告诉我。"
+  },
+  {
+    "id": "orientation-date",
+    "filenameStem": "11-orientation-date",
+    "title": "11. 定向：日期",
+    "text": "请告诉我今天的日期。"
+  },
+  {
+    "id": "orientation-date-follow-up",
+    "filenameStem": "11-orientation-date-follow-up",
+    "title": "11. 定向：日期补充",
+    "text": "请告诉我今年是哪一年，哪个月，几号，星期几。"
+  },
+  {
+    "id": "orientation-location",
+    "filenameStem": "11-orientation-location",
+    "title": "11. 定向：位置",
+    "text": "现在，请告诉我这个地方的名字，这是在哪个城市？"
+  },
+  {
+    "id": "completion-thanks",
+    "filenameStem": "12-completion-thanks",
+    "title": "12. 结束页致谢",
+    "text": "感谢您的耐心配合，请稍候，医护人员将为您提供协助。"
+  }
+]

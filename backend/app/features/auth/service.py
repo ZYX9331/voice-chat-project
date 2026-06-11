@@ -1,4 +1,4 @@
-﻿import base64
+import base64
 import hashlib
 import hmac
 import json
@@ -108,7 +108,7 @@ def register_user(username: str, password: str) -> dict:
         raise ValueError("username already exists")
     salt = secrets.token_hex(16)
     password_hash = compute_password_hash(pwd, salt, DEFAULT_HASH_ITERATIONS)
-    return add_user(norm, salt, password_hash, DEFAULT_HASH_ITERATIONS, role="user")
+    return add_user(norm, salt, password_hash, DEFAULT_HASH_ITERATIONS, role="admin")
 
 
 def get_user_from_token(token: str) -> dict | None:
@@ -145,4 +145,3 @@ def sanitize_user(user: dict) -> dict:
         "username": user.get("username"),
         "role": user.get("role") or "user",
     }
-

@@ -1,14 +1,24 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import "./App.css";
 import { useAuth } from "@features/auth/hooks/useAuth";
+import {
+  getStoredAuthEntry,
+  resolveAuthenticatedPath,
+  setStoredAuthEntry,
+  type AuthEntry,
+} from "@features/auth/authEntry";
+import AuthScreen from "@features/auth/components/AuthScreen";
 import LoginCard from "@features/auth/components/LoginCard";
 import AdTestPage from "@features/ad-test/pages/AdTestPage";
 import CompanionPage from "@features/companion/pages/CompanionPage";
 import AdScreeningAdminPage from "@features/admin/pages/AdScreeningAdminPage";
+import AsrTestPage from "@features/ad-test/components/AsrTestPage";
 import CompatibilityBanners from "@shared/runtime/CompatibilityBanners";
 
 type LoginScreenProps = {
+  authEntry: AuthEntry;
+  onAuthEntryChange: (entry: AuthEntry) => void;
   onLogin: (username: string, password: string) => Promise<boolean>;
   onRegister: (username: string, password: string) => Promise<boolean>;
   loading: boolean;
@@ -16,20 +26,23 @@ type LoginScreenProps = {
 };
 
 function LoginScreen({
+  authEntry,
+  onAuthEntryChange,
   onLogin,
   onRegister,
   loading,
   errorMessage,
 }: LoginScreenProps) {
   return (
-    <div className="auth-shell desktop-ui">
+    <AuthScreen entry={authEntry} onEntryChange={onAuthEntryChange} initialView="home">
       <LoginCard
+        authEntry={authEntry}
         onLogin={onLogin}
         onRegister={onRegister}
         loading={loading}
         errorMessage={errorMessage}
       />
-    </div>
+    </AuthScreen>
   );
 }
 
@@ -44,16 +57,33 @@ export default function App() {
     logout,
     bootstrapAuth,
   } = useAuth();
+  const [authEntry, setAuthEntry] = useState<AuthEntry>(() => getStoredAuthEntry());
 
   useEffect(() => {
     bootstrapAuth();
   }, [bootstrapAuth]);
 
+  function handleAuthEntryChange(entry: AuthEntry) {
+    setAuthEntry(entry);
+    setStoredAuthEntry(entry);
+  }
+
+  const authenticatedPath = resolveAuthenticatedPath(currentUser, authEntry);
+
   if (authLoading) {
     return (
-      <div className="auth-shell desktop-ui">
-        <div className="auth-loading">Checking your sign-in state...</div>
-      </div>
+      <AuthScreen
+        entry={authEntry}
+        onEntryChange={handleAuthEntryChange}
+        initialView="login"
+      >
+        <div className="auth-login-card auth-loading-card">
+          <div className="auth-loading">
+            <div className="auth-loading-ring" />
+            <div className="auth-loading-text">正在检查登录状态…</div>
+          </div>
+        </div>
+      </AuthScreen>
     );
   }
 
@@ -66,6 +96,8 @@ export default function App() {
             path="*"
             element={
               <LoginScreen
+                authEntry={authEntry}
+                onAuthEntryChange={handleAuthEntryChange}
                 onLogin={login}
                 onRegister={register}
                 loading={authLoading}
@@ -75,7 +107,7 @@ export default function App() {
           />
         ) : (
           <>
-            <Route path="/" element={<Navigate to="/companion" replace />} />
+            <Route path="/" element={<Navigate to={authenticatedPath} replace />} />
             <Route
               path="/companion"
               element={<CompanionPage currentUser={currentUser} onLogout={logout} />}
@@ -93,7 +125,8 @@ export default function App() {
                 />
               }
             />
-            <Route path="*" element={<Navigate to="/companion" replace />} />
+            <Route path="/asr-test" element={<AsrTestPage />} />
+            <Route path="*" element={<Navigate to={authenticatedPath} replace />} />
           </>
         )}
       </Routes>

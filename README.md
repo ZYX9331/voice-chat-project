@@ -72,6 +72,53 @@ npm run dev
 http://127.0.0.1:5173
 ```
 
+### 使用 ngrok 开放给他人访问
+适用场景：临时把本机开发环境开放到公网，让其他人通过浏览器访问当前前端页面。
+
+前提：
+- 后端已启动并监听 `8001`。
+- 前端已启动并监听 `5173`。
+- `frontend/vite.config.ts` 中已允许外部 host，并通过 Vite 代理把 API 请求转发到 `http://127.0.0.1:8001`。
+- 电脑需要保持开机、联网，前端、后端和 ngrok 进程都不能关闭。
+
+首次使用如果本机没有 ngrok，可先安装：
+```powershell
+winget install --id Ngrok.Ngrok -e
+```
+
+如果 ngrok 要求登录或配置 token，到 ngrok 官网获取 authtoken 后执行：
+```powershell
+ngrok config add-authtoken <你的_ngrok_authtoken>
+```
+
+开放前端服务：
+```powershell
+ngrok http 5173
+```
+
+启动后，终端里会出现类似下面的公网地址：
+```text
+Forwarding  https://xxxx.ngrok-free.app -> http://localhost:5173
+```
+
+把 `https://...` 这个地址发给别人即可。别人第一次打开时可能会看到 ngrok 的提示页，点击继续访问即可。
+
+验证公网访问：
+```powershell
+curl.exe -L https://xxxx.ngrok-free.app/
+curl.exe -L https://xxxx.ngrok-free.app/health
+```
+
+如果 `ngrok http 5173` 已在后台运行，可用下面命令查看当前公网地址：
+```powershell
+Invoke-RestMethod http://127.0.0.1:4040/api/tunnels
+```
+
+停止对外开放：
+```powershell
+Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process
+```
+
 ### 筛查页开发调试：指定起始题号
 - 仅在前端开发环境下生效，即使用 `npm run dev` 启动时可用。
 - 用法是在筛查页地址后追加 `debugStage` 参数，然后再点击“开始筛查”。

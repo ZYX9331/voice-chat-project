@@ -1,4 +1,5 @@
 import { API_BASE } from "@shared/config";
+import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { FRONTEND_ONLY } from "@shared/devMode";
 import { mockExportResearchMaterialsZip } from "@shared/mockBackend";
 
@@ -16,7 +17,7 @@ function triggerUnauthorized(message: string): never {
 }
 
 function getAuthTokenOrThrow() {
-  const token = localStorage.getItem("auth_token");
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
   if (!token) {
     return triggerUnauthorized("Not signed in. Please log in first.");
   }

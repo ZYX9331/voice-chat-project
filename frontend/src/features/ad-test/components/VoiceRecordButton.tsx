@@ -1,8 +1,15 @@
-import { useCallback, useEffect } from "react";
+import { Mic } from "lucide-react";
+import { useCallback, useEffect, useRef } from "react";
 import { useAudioRecorder } from "@features/ad-test/hooks/useAudioRecorder";
 import { useCountdown } from "@features/ad-test/hooks/useCountdown";
+import RecordingPopover from "@shared/audio/RecordingPopover";
+import {
+  registerTransientAudioTransitionHandler,
+  subscribeDebugPauseRecording,
+} from "@shared/audio/transientAudio";
 
 const WAVE_DELAYS_MS = [0, 80, 160, 240, 320, 400, 480];
+const PROTECTION_MS = 1000;
 
 export interface VoiceRecordButtonProps {
   onRecordingComplete: (audioBlob: Blob) => void;
@@ -10,6 +17,10 @@ export interface VoiceRecordButtonProps {
   showCountdown?: boolean;
   disabled?: boolean;
   hideInternalCountdown?: boolean;
+  autoStopOnSilence?: boolean;
+  autoStart?: boolean;
+  autoStartTrigger?: number;
+  variant?: "default" | "wechatTap";
   onRecordingStateChange?: (state: {
     isRecording: boolean;
     secondsLeft: number | null;
@@ -22,21 +33,57 @@ export default function VoiceRecordButton({
   showCountdown = false,
   disabled = false,
   hideInternalCountdown = false,
+  autoStopOnSilence = true,
+  autoStart = false,
+  autoStartTrigger = 0,
+  variant = "default",
   onRecordingStateChange,
 }: VoiceRecordButtonProps) {
-  const { status, audioBlob, errorMessage, start, stop, reset } = useAudioRecorder();
+  const { status, audioBlob, errorMessage, inputLevel, start, stop, reset } =
+    useAudioRecorder({ autoStopOnSilence });
   const isRecording = status === "recording";
   const hasTimeLimit = typeof maxSeconds === "number" && maxSeconds > 0;
+  const protectedUntilRef = useRef(0);
+  const lastAutoTriggerRef = useRef(0);
+  const discardNextBlobRef = useRef(false);
 
   const handleStopRecording = useCallback(() => {
     stop();
   }, [stop]);
 
-  const { secondsLeft, start: startCountdown, stop: stopCountdown, reset: resetCountdown } =
-    useCountdown(maxSeconds ?? 60, handleStopRecording);
+  useEffect(() => {
+    if (
+      !autoStart ||
+      autoStartTrigger <= 0 ||
+      disabled ||
+      isRecording ||
+      status === "requesting_permission"
+    ) {
+      return;
+    }
+    if (autoStartTrigger === lastAutoTriggerRef.current) return;
+    lastAutoTriggerRef.current = autoStartTrigger;
+    if (status === "stopped") reset();
+    protectedUntilRef.current = performance.now() + PROTECTION_MS;
+    void start();
+  }, [autoStart, autoStartTrigger, disabled, isRecording, reset, start, status]);
+
+  const {
+    secondsLeft,
+    start: startCountdown,
+    stop: stopCountdown,
+    reset: resetCountdown,
+  } = useCountdown(maxSeconds ?? 60, handleStopRecording);
 
   useEffect(() => {
     if (!audioBlob) return;
+    if (discardNextBlobRef.current) {
+      discardNextBlobRef.current = false;
+      stopCountdown();
+      resetCountdown();
+      reset();
+      return;
+    }
 
     onRecordingComplete(audioBlob);
     stopCountdown();
@@ -51,8 +98,34 @@ export default function VoiceRecordButton({
     });
   }, [hasTimeLimit, isRecording, onRecordingStateChange, secondsLeft]);
 
+  useEffect(() => {
+    return registerTransientAudioTransitionHandler(async () => {
+      if (status !== "recording") {
+        return;
+      }
+      stopCountdown();
+      await stop();
+      await new Promise<void>((resolve) => {
+        window.setTimeout(resolve, 0);
+      });
+    });
+  }, [status, stop, stopCountdown]);
+
+  useEffect(() => {
+    return subscribeDebugPauseRecording(async () => {
+      if (status !== "recording") {
+        return;
+      }
+      discardNextBlobRef.current = true;
+      stopCountdown();
+      await stop();
+      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+    });
+  }, [onRecordingStateChange, status, stop, stopCountdown]);
+
   const handleClick = useCallback(async () => {
     if (disabled) return;
+    if (performance.now() < protectedUntilRef.current) return;
 
     if (isRecording) {
       stopCountdown();
@@ -82,8 +155,52 @@ export default function VoiceRecordButton({
     stopCountdown,
   ]);
 
+  if (variant === "wechatTap") {
+    return (
+      <div className="flex w-full flex-col items-center justify-end gap-4 pb-2 pt-3">
+        {isRecording ? (
+          <RecordingPopover
+            inputLevel={inputLevel}
+            countdownText={showCountdown && hasTimeLimit ? `${secondsLeft}s` : null}
+          />
+        ) : null}
+
+        <button
+          type="button"
+          onClick={() => {
+            void handleClick();
+          }}
+          disabled={disabled}
+          className={[
+            "mx-auto flex h-20 w-full max-w-2xl items-center justify-center gap-4",
+            "rounded-[2.25rem] px-8 text-center shadow-[0_24px_60px_rgba(15,23,42,0.16)]",
+            "transition-all duration-200",
+            disabled
+              ? "cursor-not-allowed bg-slate-200 text-slate-400"
+              : isRecording
+                ? "bg-emerald-600 text-white hover:bg-emerald-500 animate-meter-glow"
+                : "bg-slate-900 text-white hover:bg-slate-800",
+          ].join(" ")}
+          aria-pressed={isRecording}
+          aria-label={isRecording ? "说完了" : "点我说话"}
+        >
+          <Mic size={36} strokeWidth={2} aria-hidden="true" className="flex-shrink-0" />
+          <span className="text-2xl font-semibold tracking-tight">
+            {isRecording ? "说完了" : "点我说话"}
+          </span>
+        </button>
+
+        {status === "error" && errorMessage ? (
+          <p className="text-sm text-rose-600" role="alert">
+            {errorMessage}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
-      <div className="flex w-full flex-col items-center gap-3">
+    <div className="flex w-full flex-col items-center gap-3">
       {showCountdown && !hideInternalCountdown && isRecording ? (
         <div
           className="text-center text-5xl font-semibold tracking-tight text-slate-900"
@@ -110,7 +227,7 @@ export default function VoiceRecordButton({
               : "hover:bg-slate-800",
         ].join(" ")}
         aria-pressed={isRecording}
-        aria-label={isRecording ? "停止录音" : "开始录音"}
+        aria-label={isRecording ? "说完了" : "点我说话"}
       >
         {isRecording ? (
           <span className="flex h-8 items-center justify-center gap-1" aria-hidden="true">
@@ -123,7 +240,7 @@ export default function VoiceRecordButton({
             ))}
           </span>
         ) : (
-          <span>点击说话</span>
+          <span>点我说话</span>
         )}
       </button>
 

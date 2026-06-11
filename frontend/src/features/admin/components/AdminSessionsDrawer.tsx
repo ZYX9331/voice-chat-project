@@ -1,4 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
+import { getErrorMessage } from "@shared/errorUtils";
 import {
   fetchAdminSessionDetail,
   fetchAdminSessions,
@@ -8,10 +9,6 @@ import {
   type AdminSessionMeta,
 } from "@features/admin/api/adminApi";
 import { formatTimeLabel } from "@features/chat/utils/chatUtils";
-
-function getErrorMessage(error: unknown, fallback: string) {
-  return error instanceof Error ? error.message : fallback;
-}
 
 type AdminSessionsDrawerProps = {
   open: boolean;

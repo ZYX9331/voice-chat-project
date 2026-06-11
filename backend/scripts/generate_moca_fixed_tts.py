@@ -35,8 +35,9 @@ def load_powershell_env(env_path: Path) -> None:
 
 load_powershell_env(ENV_PATH)
 
+import app.core.config as config_module  # noqa: E402
+import app.features.tts.service as tts_service_module  # noqa: E402
 from app.core.config import TTS_ENCODING, TTS_SEGMENTS_DIR  # noqa: E402
-from app.features.tts.service import synthesize_tts_full_text_cached  # noqa: E402
 
 
 BATTERY_DIR = PROJECT_ROOT / "assessment-banks" / "moca-8.3-mandarin"
@@ -64,6 +65,11 @@ def parse_args() -> argparse.Namespace:
         default=[],
         help="Optional list of manifest ids to generate, e.g. --only trail-making bed-copy",
     )
+    parser.add_argument(
+        "--encoding",
+        choices=["mp3", "wav", "ogg", "ogg_opus", "pcm"],
+        help="Override output encoding for this generation run only.",
+    )
     return parser.parse_args()
 
 
@@ -74,8 +80,10 @@ def load_manifest() -> list[dict]:
     return raw
 
 
-def resolve_extension() -> str:
-    encoding = (TTS_ENCODING or "mp3").strip().lower()
+def resolve_extension(encoding_override: str | None = None) -> str:
+    encoding = (encoding_override or TTS_ENCODING or "mp3").strip().lower()
+    if encoding == "ogg_opus":
+        return "ogg"
     if encoding == "wav":
         return "wav"
     if encoding == "ogg":
@@ -85,6 +93,13 @@ def resolve_extension() -> str:
     return "mp3"
 
 
+def apply_encoding_override(encoding_override: str | None) -> None:
+    if not encoding_override:
+        return
+    config_module.TTS_ENCODING = encoding_override
+    tts_service_module.TTS_ENCODING = encoding_override
+
+
 async def generate_one(
     text: str,
     output_path: Path,
@@ -92,7 +107,7 @@ async def generate_one(
     cache_key: str,
 ) -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    audio_url = await synthesize_tts_full_text_cached(
+    audio_url = await tts_service_module.synthesize_tts_full_text_cached(
         text=text,
         session_id="moca_fixed_tts",
         cache_key=cache_key,
@@ -115,8 +130,9 @@ def filter_entries(entries: list[dict], only_ids: list[str]) -> list[dict]:
 
 async def run() -> int:
     args = parse_args()
+    apply_encoding_override(args.encoding)
     entries = filter_entries(load_manifest(), args.only)
-    extension = resolve_extension()
+    extension = resolve_extension(args.encoding)
 
     if not entries:
         print("[info] no entries selected")

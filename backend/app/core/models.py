@@ -40,6 +40,7 @@ class SessionSettingsRequest(BaseModel):
 
 class StartAdTestSessionRequest(BaseModel):
     userId: str
+    patientName: str | None = None
     age: int | None = None
     gender: str | None = None
     educationYears: int | None = None
@@ -47,6 +48,8 @@ class StartAdTestSessionRequest(BaseModel):
     testBattery: str | None = None
     hearingVisionNote: str | None = None
     testEnvironment: str | None = None
+    orientationLocationName: str | None = None
+    orientationLocationCity: str | None = None
     consentRecording: bool | None = None
     notes: str | None = None
 

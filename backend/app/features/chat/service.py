@@ -13,6 +13,14 @@ from app.core.config import (
     ARK_PROMPT_COMPANION,
 )
 from app.core.utils import make_user_message
+from app.features.chat.prompt_layers import (
+    build_screening_stage_prompt,
+    compose_layered_system_prompt,
+)
+from app.features.chat.structured_reply import (
+    build_structured_reply_meta,
+    parse_structured_reply,
+)
 
 _PROMPT_PRESETS = {
     "screening": ARK_PROMPT_SCREENING,
@@ -58,9 +66,9 @@ def resolve_system_prompt(
     if mode not in _PROMPT_PRESETS:
         mode = _DEFAULT_PROMPT_MODE
     override = (system_prompt_override or "").strip()
-    system_prompt = override or _PROMPT_PRESETS[mode]
-    if mode == "screening" and stage is not None:
-        system_prompt = f"{system_prompt}\n\nCurrent screening stage: {stage}"
+    mode_prompt = override or _PROMPT_PRESETS[mode]
+    stage_prompt = build_screening_stage_prompt(stage) if mode == "screening" else ""
+    system_prompt = compose_layered_system_prompt(mode_prompt, stage_prompt)
     return mode, system_prompt
 
 
@@ -172,10 +180,17 @@ async def generate_reply_with_memory(
     messages = await build_chat_messages(
         session_id, user_text, history_provider, system_prompt=system_prompt
     )
-    assistant_text = await call_chat_model(messages)
+    raw_assistant_text = await call_chat_model(messages)
+    structured_reply = parse_structured_reply(raw_assistant_text)
+    assistant_text = structured_reply.patient_text
     if user_message is None:
         user_message = make_user_message(user_text, input_type="text")
-    session = await append_chat_turn_func(session_id, user_message, assistant_text)
+    session = await append_chat_turn_func(
+        session_id,
+        user_message,
+        assistant_text,
+        build_structured_reply_meta(structured_reply),
+    )
     return assistant_text, session
 
 

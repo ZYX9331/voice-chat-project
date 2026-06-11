@@ -1,15 +1,18 @@
+﻿import asyncio
 import csv
 import io
+import json
 import os
 import re
+import shutil
 import uuid
 import zipfile
 from datetime import datetime
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
 
-from app.core.config import AD_TEST_PATIENTS_DIR, ASSESSMENT_BANKS_DIR, DATA_DIR
+from app.core.config import AD_TEST_PATIENTS_DIR, ASSESSMENT_BANKS_DIR, BASE_DIR, DATA_DIR
 from app.core.models import (
     AdTestClickRequest,
     AdTestStageCompleteRequest,
@@ -39,14 +42,17 @@ from app.features.ad_test.service import (
     list_ad_test_sessions_by_patient,
     list_all_ad_test_patients,
     list_all_ad_test_sessions,
+    merge_ad_test_stage_result_fields,
     record_ad_test_chat_turn,
     record_ad_test_audio_metadata,
     record_ad_test_click,
     record_ad_test_stage_result,
     start_ad_test_session,
     store_ad_test_audio,
+    update_moca_serial_sevens_runtime,
     update_ad_test_auto_score,
 )
+from app.features.ad_test.export_service import export_ad_test_session_audio_zip
 from app.features.ad_test.prompts import get_stage_system_prompt
 from app.features.audio.service import (
     auc_submit_and_query,
@@ -58,6 +64,9 @@ from app.features.audio.service import (
     ensure_ffmpeg,
     persist_uploaded_audio,
     require_auc_env,
+    require_sauc_env,
+    sauc_stream_realtime,
+    sauc_submit_and_query_streaming,
     safe_storage_name,
 )
 from app.features.auth.service import get_user_from_authorization, is_admin
@@ -65,6 +74,11 @@ from app.features.chat.service import (
     build_chat_messages,
     iter_ark_stream,
     require_ark_env,
+)
+from app.features.chat.structured_reply import (
+    build_structured_reply_meta,
+    extract_streamed_patient_text,
+    parse_structured_reply,
 )
 from app.features.research.asset_models import ResearchAssetContext
 from app.features.research.asset_service import ingest_audio_research_asset
@@ -86,6 +100,25 @@ def get_router(store_lock):
         if not is_admin(user):
             raise HTTPException(status_code=403, detail="admin required")
         return user
+
+    def should_skip_ad_test_llm(stage: int, battery: str) -> bool:
+        return battery == "moca-8.3-mandarin" and stage in {4, 5, 6, 7, 8}
+
+    def parse_stage_complete_flag(system_text: str) -> bool | None:
+        text = (system_text or "").strip()
+        if not text:
+            return None
+        lowered = text.lower()
+        match = re.search(r"stage_complete\s*[:=]\s*(true|false)", lowered)
+        if match:
+            return match.group(1) == "true"
+        try:
+            payload = json.loads(text)
+        except Exception:
+            return None
+        if isinstance(payload, dict) and isinstance(payload.get("stage_complete"), bool):
+            return bool(payload["stage_complete"])
+        return None
 
     def build_all_ad_audio_export_zip() -> tuple[str, str]:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -181,11 +214,17 @@ def get_router(store_lock):
         user_id: str,
         user_message: dict,
         assistant_text: str,
+        assistant_meta: dict | None,
         system_prompt: str,
     ) -> dict | None:
         async with store_lock:
             return record_ad_test_chat_turn(
-                user_id, session_id, user_message, assistant_text, system_prompt
+                user_id,
+                session_id,
+                user_message,
+                assistant_text,
+                assistant_meta,
+                system_prompt,
             )
 
     @router.post("/api/v1/ad-test/session/start")
@@ -257,6 +296,7 @@ def get_router(store_lock):
         return {"ok": True, "items": items}
 
     @router.get("/api/v1/ad-test/banks/{battery}/assets/{asset_path:path}")
+    @router.head("/api/v1/ad-test/banks/{battery}/assets/{asset_path:path}")
     async def get_assessment_bank_asset(battery: str, asset_path: str):
         battery_dir = (ASSESSMENT_BANKS_DIR / battery).resolve()
         assets_dir = (battery_dir / "assets").resolve()
@@ -325,6 +365,26 @@ def get_router(store_lock):
         if not report:
             raise HTTPException(status_code=404, detail="ad test session not found")
         return {"ok": True, **report}
+
+    @router.get("/admin/ad-test/sessions/{session_id}/audio-export.zip")
+    async def admin_export_session_audio(
+        session_id: str,
+        authorization: str | None = Header(default=None),
+    ):
+        require_admin(authorization)
+        async with store_lock:
+            session = get_any_ad_test_session_detail(session_id)
+        if not session:
+            raise HTTPException(status_code=404, detail="ad test session not found")
+        try:
+            result = export_ad_test_session_audio_zip(session)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"audio export failed: {exc}")
+        return FileResponse(
+            result["zip_path"],
+            media_type="application/zip",
+            filename=result["zip_name"],
+        )
 
     @router.get("/admin/ad-test/audio-export.zip")
     async def admin_export_all_audio(authorization: str | None = Header(default=None)):
@@ -479,7 +539,12 @@ def get_router(store_lock):
     async def upload_audio_stream(
         audio: UploadFile = File(...),
         stage: int = Form(...),
+        interactionMode: str | None = Form(default=None),
+        systemPromptOverride: str | None = Form(default=None),
         authorization: str | None = Header(default=None),
+        transcriptText: str | None = Form(default=None),
+        submissionMeta: str | None = Form(default=None),
+        segmentMeta: str | None = Form(default=None),
     ):
         user = require_user(authorization)
         if stage not in range(1, 12):
@@ -491,8 +556,11 @@ def get_router(store_lock):
             raise HTTPException(status_code=404, detail="active ad test session not found")
 
         session_id = active_session["id"]
+        ad_test_payload = active_session.get("adTest") or {}
+        ad_test_metadata = ad_test_payload.get("metadata") or {}
+        battery = (ad_test_metadata.get("testBattery") or "").strip() or "ad-voice-7-baseline"
         patient_id = (
-            (active_session.get("adTest") or {}).get("patientId")
+            ad_test_payload.get("patientId")
             or active_session.get("patientId")
             or "unknown"
         )
@@ -510,12 +578,23 @@ def get_router(store_lock):
         stored_path = audio_paths["stored_path"]
         webm_path = audio_paths["webm_path"]
         wav_path = audio_paths["wav_path"]
+        serial_mode = (
+            battery == "moca-8.3-mandarin"
+            and stage == 6
+            and (interactionMode or "").strip() == "serial_sevens"
+        )
 
         async def event_stream():
             assistant_parts: list[str] = []
+            streamed_patient_text = ""
             try:
-                require_auc_env()
-                require_ark_env()
+                if serial_mode:
+                    require_sauc_env()
+                else:
+                    require_auc_env()
+                skip_llm = should_skip_ad_test_llm(stage, battery)
+                if not skip_llm:
+                    require_ark_env()
                 ensure_ffmpeg()
 
                 data = await audio.read()
@@ -529,7 +608,15 @@ def get_router(store_lock):
                     stored_path,
                 )
 
-                transcript, _asr_debug = await auc_submit_and_query(wav_path)
+                stream_transcript = (transcriptText or "").strip()
+                if serial_mode:
+                    backend_transcript, _asr_debug = await sauc_submit_and_query_streaming(
+                        wav_path,
+                        language="zh-CN",
+                    )
+                    transcript = (backend_transcript or "").strip() or stream_transcript
+                else:
+                    transcript, _asr_debug = await auc_submit_and_query(wav_path)
                 transcript = (transcript or "").strip() or "（未识别到清晰语音）"
 
                 yield sse_event(
@@ -542,18 +629,47 @@ def get_router(store_lock):
                     }
                 )
 
-                system_prompt = get_stage_system_prompt(stage)
-                messages = await build_chat_messages(
-                    session_id=session_id,
-                    user_text=transcript,
-                    history_provider=lambda sid: get_model_history(sid, user.get("id"), stage),
-                    system_prompt=system_prompt,
+                system_prompt = get_stage_system_prompt(
+                    stage,
+                    battery=battery,
+                    metadata=ad_test_metadata,
+                    system_prompt_override=systemPromptOverride,
                 )
-                async for delta in iter_ark_stream(messages):
-                    assistant_parts.append(delta)
-                    yield sse_event({"type": "delta", "content": delta})
+                if skip_llm:
+                    structured_reply = parse_structured_reply("")
+                    assistant_text = ""
+                    stage_complete = None
+                else:
+                    messages = await build_chat_messages(
+                        session_id=session_id,
+                        user_text=transcript,
+                        history_provider=lambda sid: get_model_history(sid, user.get("id"), stage),
+                        system_prompt=system_prompt,
+                    )
+                    async for delta in iter_ark_stream(messages):
+                        assistant_parts.append(delta)
+                        patient_text = extract_streamed_patient_text("".join(assistant_parts))
+                        if not patient_text:
+                            continue
+                        if patient_text.startswith(streamed_patient_text):
+                            streamed_delta = patient_text[len(streamed_patient_text) :]
+                        else:
+                            streamed_delta = patient_text
+                        if streamed_delta:
+                            streamed_patient_text = patient_text
+                            yield sse_event({"type": "delta", "content": streamed_delta})
 
-                assistant_text = "".join(assistant_parts).strip()
+                    raw_assistant_text = "".join(assistant_parts).strip()
+                    structured_reply = parse_structured_reply(raw_assistant_text)
+                    assistant_text = structured_reply.patient_text
+                    stage_complete = parse_stage_complete_flag(structured_reply.system_text)
+                    if assistant_text and assistant_text != streamed_patient_text:
+                        if assistant_text.startswith(streamed_patient_text):
+                            streamed_delta = assistant_text[len(streamed_patient_text) :]
+                        else:
+                            streamed_delta = assistant_text
+                        if streamed_delta:
+                            yield sse_event({"type": "delta", "content": streamed_delta})
                 user_message = make_user_message(
                     transcript,
                     input_type="ad_test_audio",
@@ -567,6 +683,7 @@ def get_router(store_lock):
                     user.get("id"),
                     user_message,
                     assistant_text,
+                    build_structured_reply_meta(structured_reply),
                     system_prompt,
                 )
                 if not session:
@@ -616,15 +733,125 @@ def get_router(store_lock):
                     },
                     "createdAt": registry_item["createdAt"],
                 }
+                if submissionMeta:
+                    try:
+                        parsed_submission_meta = json.loads(submissionMeta)
+                        if isinstance(parsed_submission_meta, dict):
+                            ad_test_audio_item["submissionMeta"] = parsed_submission_meta
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+                if serial_mode:
+                    ad_test_audio_item["transcriptSource"] = "backend_asr"
+                    ad_test_audio_item["streamTranscript"] = stream_transcript
+                    ad_test_audio_item["serialSevensMeta"] = {
+                        "hasStreamText": bool(stream_transcript),
+                        "sessionId": session_id,
+                        "messageId": message_id,
+                        "stage": stage,
+                    }
+                    if segmentMeta:
+                        try:
+                            parsed_segments = json.loads(segmentMeta)
+                            ad_test_audio_item["segmentMeta"] = parsed_segments
+                        except (json.JSONDecodeError, TypeError):
+                            ad_test_audio_item["segmentMeta"] = []
+                serial_state = None
+                prompt_audio_item = None
                 async with store_lock:
                     record_ad_test_audio_metadata(
                         user.get("id"),
                         stage,
                         ad_test_audio_item,
                     )
+                    if serial_mode:
+                        serial_state = update_moca_serial_sevens_runtime(
+                            user.get("id"),
+                            transcript,
+                        )
+                        action = str((serial_state or {}).get("action") or "").strip()
+                        if action == "replay_guidance":
+                            prompt_asset_name = "06-4-serial-sevens.mp3"
+                            source_asset = (
+                                ASSESSMENT_BANKS_DIR
+                                / "moca-8.3-mandarin"
+                                / "assets"
+                                / "tts-audio"
+                                / prompt_asset_name
+                            )
+                            if source_asset.exists():
+                                prompt_filename = (
+                                    f"stage{stage}_prompt_{action}_{uuid.uuid4().hex}.mp3"
+                                )
+                                prompt_path = stored_path.parent / prompt_filename
+                                shutil.copyfile(source_asset, prompt_path)
+                                prompt_public_url = (
+                                    f"/ad-screening-audio/"
+                                    f"{prompt_path.relative_to(AD_TEST_PATIENTS_DIR).as_posix()}"
+                                )
+                                prompt_audio_item = {
+                                    "id": f"prompt_audio_{uuid.uuid4().hex}",
+                                    "messageId": message_id,
+                                    "stage": stage,
+                                    "originalFilename": prompt_asset_name,
+                                    "storedFilename": prompt_filename,
+                                    "storedPath": prompt_path.relative_to(BASE_DIR).as_posix(),
+                                    "publicUrl": prompt_public_url,
+                                    "contentType": "audio/mpeg",
+                                    "sizeBytes": prompt_path.stat().st_size,
+                                    "transcript": "",
+                                    "assistantReply": "",
+                                    "quality": {
+                                        "sizeBytes": prompt_path.stat().st_size,
+                                        "flags": [],
+                                        "status": "ok",
+                                    },
+                                    "createdAt": registry_item["createdAt"],
+                                    "promptAction": action,
+                                }
+                                record_ad_test_audio_metadata(
+                                    user.get("id"),
+                                    stage,
+                                    prompt_audio_item,
+                                )
                     update_ad_test_auto_score(user.get("id"), stage)
+                    if (structured_reply.report_text or "").strip():
+                        merge_ad_test_stage_result_fields(
+                            user.get("id"),
+                            stage,
+                            {
+                                "llmReport": structured_reply.report_text.strip(),
+                                "llmSystem": (structured_reply.system_text or "").strip(),
+                                "llmPatient": (structured_reply.patient_text or "").strip(),
+                                "llmStageComplete": (
+                                    bool(stage_complete) if stage_complete is not None else None
+                                ),
+                            },
+                        )
 
                 try:
+                    if prompt_audio_item:
+                        await append_audio_registry_item(
+                            {
+                                "audioId": prompt_audio_item["id"],
+                                "sessionId": session_id,
+                                "messageId": message_id,
+                                "sessionTitle": session.get("title", "AD 筛查"),
+                                "inputType": "ad_test_prompt_audio",
+                                "originalFilename": prompt_audio_item["originalFilename"],
+                                "storedFilename": prompt_audio_item["storedFilename"],
+                                "storedPath": prompt_audio_item["storedPath"],
+                                "publicUrl": prompt_audio_item["publicUrl"],
+                                "contentType": "audio/mpeg",
+                                "sizeBytes": prompt_audio_item["sizeBytes"],
+                                "transcript": "",
+                                "assistantReply": "",
+                                "createdAt": prompt_audio_item["createdAt"],
+                                "isOrphaned": False,
+                                "userId": user.get("id"),
+                                "promptMode": "screening",
+                                "isPersisted": True,
+                            }
+                        )
                     ingest_audio_research_asset(
                         ResearchAssetContext(
                             user_id=user.get("id"),
@@ -651,7 +878,45 @@ def get_router(store_lock):
                         },
                     )
 
-                yield sse_event({"type": "done", "stage": stage})
+                serial_payload = None
+                if serial_mode:
+                    if isinstance(serial_state, dict):
+                        serial_payload = {
+                            **serial_state,
+                            "mode": "serial_sevens",
+                            "transcript": transcript,
+                        }
+                    else:
+                        serial_payload = {
+                            "mode": "serial_sevens",
+                            "action": "continue_listening",
+                            "heardNumbers": [],
+                            "acceptedNumbers": [],
+                            "validCount": 0,
+                            "repeatUsed": False,
+                            "isComplete": False,
+                            "classification": "noise",
+                            "shouldAdvanceStage": False,
+                            "transcript": transcript,
+                        }
+
+                yield sse_event(
+                    {
+                        "type": "done",
+                        "stage": stage,
+                        "stageComplete": (
+                            bool(serial_payload.get("shouldAdvanceStage"))
+                            if serial_mode and isinstance(serial_payload, dict)
+                            else (
+                                bool(stage_complete)
+                                if stage_complete is not None
+                                else False
+                            )
+                        ),
+                        "suppressAssistantPlaceholder": bool(serial_mode),
+                        "serialSevens": serial_payload,
+                    }
+                )
             except Exception as exc:
                 yield sse_event({"type": "error", "message": str(exc)})
             finally:
@@ -662,5 +927,89 @@ def get_router(store_lock):
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @router.websocket("/api/v1/ad-test/audio/stream-ws")
+    async def stream_audio_ws(
+        websocket: WebSocket,
+        stage: int = 6,
+        token: str = "",
+    ):
+        """实时流式 ASR WebSocket: 前端发送 PCM 二进制帧, 返回识别文本 JSON。"""
+        # 必须先 accept 再验证——否则 close() 在 accept 前调用会导致 HTTP 403
+        await websocket.accept()
+
+        if not token:
+            await websocket.close(code=4001, reason="missing auth token")
+            return
+
+        from app.features.auth.service import get_user_from_token
+        user = get_user_from_token(token)
+        if not user:
+            await websocket.close(code=4001, reason="unauthorized")
+            return
+
+        # 创建接收 PCM 的 async generator
+        pcm_queue: asyncio.Queue = asyncio.Queue()
+        recv_done = asyncio.Event()
+        received_chunk_count = 0
+
+        async def pcm_chunks_from_ws():
+            while True:
+                item = await pcm_queue.get()
+                if item is None:
+                    break
+                yield item
+
+        async def recv_loop():
+            nonlocal received_chunk_count
+            try:
+                while True:
+                    data = await websocket.receive()
+                    if "text" in data:
+                        msg = json.loads(data["text"])
+                        if msg.get("type") == "done":
+                            break
+                    elif "bytes" in data:
+                        received_chunk_count += 1
+                        await pcm_queue.put(data["bytes"])
+                        if received_chunk_count % 5 == 0:
+                            await websocket.send_json({
+                                "type": "debug",
+                                "chunkCount": received_chunk_count,
+                            })
+            except WebSocketDisconnect:
+                pass
+            finally:
+                await pcm_queue.put(None)
+                recv_done.set()
+
+        recv_task = asyncio.create_task(recv_loop())
+
+        try:
+            async for result in sauc_stream_realtime(
+                pcm_chunks_from_ws(), language="zh-CN"
+            ):
+                await websocket.send_json({
+                    "type": "transcript",
+                    "text": result["text"],
+                    "isFinal": result["is_final"],
+                })
+        except Exception as exc:
+            import traceback, sys
+            print(f"[stream-ws] SAUC stream failed: {exc}", file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
+            err_msg = str(exc)[:500]
+            await websocket.send_json({
+                "type": "error",
+                "message": f"SAUC: {err_msg}",
+            })
+            # 给浏览器一点时间接收 error 消息，再关 WS
+            await asyncio.sleep(0.2)
+        finally:
+            recv_task.cancel()
+            try:
+                await websocket.close()
+            except Exception:
+                pass
 
     return router

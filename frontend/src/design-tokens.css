@@ -1,0 +1,175 @@
+/* ============================================================
+   MoCA 认知筛查系统 — 设计 Token v2.0
+   专业医疗型 · 语义化命名 · OKLCH 色彩空间
+   用途：全局 CSS 变量，所有组件共用
+   使用方式：在 index.css 中 @import 本文件
+   ============================================================ */
+
+:root {
+  /* ----------------------------------------------------------
+     1. 主色 — 专业医疗蓝
+     Primary Blue: oklch(45% 0.12 250)
+     ---------------------------------------------------------- */
+  --color-blue-50:  #F0F5FB;
+  --color-blue-100: #E0EBF5;
+  --color-blue-200: #B8D1E8;
+  --color-blue-300: #8BB3D8;
+  --color-blue-400: #5B9BD5;
+  --color-blue-500: #2563A0;  /* 主色基准 */
+  --color-blue-600: #1D5082;
+  --color-blue-700: #163D66;
+  --color-blue-800: #102B4A;
+  --color-blue-900: #0A1B30;
+
+  /* ----------------------------------------------------------
+     2. 中性色 — 冷调灰（摻微量藍）
+     ---------------------------------------------------------- */
+  --color-neutral-50:  #F8FAFB;
+  --color-neutral-100: #F4F6F9;
+  --color-neutral-200: #E2E6EB;
+  --color-neutral-300: #C5CDD6;
+  --color-neutral-400: #9CA7B3;
+  --color-neutral-500: #778494;
+  --color-neutral-600: #5A6675;
+  --color-neutral-700: #3D4858;
+  --color-neutral-800: #232C3B;
+  --color-neutral-900: #1A202C;
+
+  /* ----------------------------------------------------------
+     3. 语义色
+     ---------------------------------------------------------- */
+  --color-green-100: #E8F5EC;
+  --color-green-500: #2E8B57;  /* 成功 */
+  --color-green-600: #1E6B40;
+
+  --color-amber-100: #FEF9EE;
+  --color-amber-500: #D4952A;  /* 警告 / 患者入口强调 */
+  --color-amber-600: #B07A1E;
+
+  --color-red-100: #FFF5F5;
+  --color-red-500: #C53030;    /* 错误 */
+  --color-red-600: #9B1C1C;
+
+  --color-cyan-100: #EDF7FA;
+  --color-cyan-500: #2B7A9E;   /* 信息 */
+  --color-cyan-600: #1C5A7A;
+
+  /* ----------------------------------------------------------
+     4. 表面色
+     ---------------------------------------------------------- */
+  --color-white:      #FFFFFF;
+  --color-surface-0:  #FFFFFF;
+  --color-surface-1:  #F8FAFB;
+  --color-surface-2:  #F0F3F6;
+
+  /* ==========================================================
+     Semantic Tokens — 语义化引用层
+     ========================================================== */
+
+  /* === 主色 === */
+  --color-primary:         var(--color-blue-500);
+  --color-primary-hover:   var(--color-blue-600);
+  --color-primary-active:  var(--color-blue-700);
+  --color-primary-light:   var(--color-blue-100);
+  --color-primary-pale:    var(--color-blue-50);
+
+  /* === 文字 === */
+  --color-text-primary:    var(--color-neutral-900);
+  --color-text-secondary:  var(--color-neutral-600);
+  --color-text-tertiary:   var(--color-neutral-500);
+  --color-text-disabled:   var(--color-neutral-400);
+  --color-text-inverse:    var(--color-white);
+  --color-text-link:       var(--color-blue-500);
+
+  /* === 背景 === */
+  --color-bg-app:          var(--color-neutral-100);
+  --color-bg-surface:      var(--color-surface-0);
+  --color-bg-card:         var(--color-surface-1);
+  --color-bg-elevated:     var(--color-surface-2);
+  --color-bg-sidebar:      var(--color-blue-800);
+  --color-bg-sidebar-hover: var(--color-blue-700);
+  --color-bg-sidebar-active: var(--color-blue-600);
+
+  /* === 边框 === */
+  --color-border-default:  var(--color-neutral-300);
+  --color-border-light:    var(--color-neutral-200);
+  --color-border-focus:    var(--color-blue-400);
+
+  /* === 语义 === */
+  --color-success:         var(--color-green-500);
+  --color-success-bg:      var(--color-green-100);
+  --color-warning:         var(--color-amber-500);
+  --color-warning-bg:      var(--color-amber-100);
+  --color-error:           var(--color-red-500);
+  --color-error-bg:        var(--color-red-100);
+  --color-info:            var(--color-cyan-500);
+  --color-info-bg:         var(--color-cyan-100);
+
+  /* ==========================================================
+     Typography Tokens
+     ========================================================== */
+
+  /* === 字体族 === */
+  --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Consolas", "Courier New", monospace;
+
+  /* === 字号（适老化基准 18px） === */
+  --text-xs:   0.875rem;   /* 14px — 辅助信息、标签 */
+  --text-sm:   1rem;       /* 16px — 次要文字 */
+  --text-base: 1.125rem;   /* 18px — 正文（基准） */
+  --text-lg:   1.375rem;   /* 22px — 子标题、卡片标题 */
+  --text-xl:   1.75rem;    /* 28px — 页面标题 */
+  --text-2xl:  2.25rem;    /* 36px — 主标题 */
+  --text-3xl:  3rem;       /* 48px — Hero 大标题 */
+
+  /* === 字重 === */
+  --weight-normal:   400;
+  --weight-medium:   500;
+  --weight-semibold: 600;
+  --weight-bold:     700;
+
+  /* === 行高 === */
+  --leading-tight:   1.25;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.75;
+
+  /* ==========================================================
+     Spacing Tokens（4px 基准）
+     ========================================================== */
+
+  --space-1:  0.25rem;  /* 4px */
+  --space-2:  0.5rem;   /* 8px */
+  --space-3:  0.75rem;  /* 12px */
+  --space-4:  1rem;     /* 16px */
+  --space-6:  1.5rem;   /* 24px */
+  --space-8:  2rem;     /* 32px */
+  --space-12: 3rem;     /* 48px */
+  --space-16: 4rem;     /* 64px */
+
+  /* ==========================================================
+     Radius Tokens
+     ========================================================== */
+
+  --radius-sm:   6px;
+  --radius-md:   10px;
+  --radius-lg:   16px;
+  --radius-xl:   24px;
+  --radius-full: 9999px;
+
+  /* ==========================================================
+     Shadow Tokens
+     ========================================================== */
+
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.10);
+  --shadow-xl: 0 16px 48px rgba(0, 0, 0, 0.12);
+
+  /* ==========================================================
+     Transition Tokens
+     ========================================================== */
+
+  --transition-fast: 150ms ease;
+  --transition-base: 250ms ease;
+  --transition-slow: 400ms ease;
+}
