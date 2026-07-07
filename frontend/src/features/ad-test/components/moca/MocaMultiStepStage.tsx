@@ -49,6 +49,7 @@ type MocaMultiStepStageProps = {
     secondsLeft: number | null;
   }) => void;
   disabled?: boolean;
+  devPreviewMode?: boolean;
   serialSevensDirective?: {
     token: number;
     action: "replay_guidance" | "continue_listening" | "complete" | "give_up";
@@ -68,6 +69,7 @@ export default function MocaMultiStepStage({
   onAudioReady,
   onRecordingStateChange,
   disabled = false,
+  devPreviewMode = false,
   serialSevensDirective,
 }: MocaMultiStepStageProps) {
   const [stepIndex, setStepIndex] = useState(0);
@@ -199,6 +201,33 @@ export default function MocaMultiStepStage({
     rawRecorder.clear();
   }, [cancelFlow, rawRecorder]);
 
+  function resetDevPreviewRuntime() {
+    transitionInProgressRef.current = false;
+    stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
+    stepAudioTimerRef.current = [];
+    stopTransientAudioPlayback();
+    stopCurrentAudio();
+    cancelFlow();
+    clearSerialTimeout();
+    streamRecorder.stop();
+    streamRecorder.abort();
+    rawRecorder.clear();
+    const sharedCapture = sharedCaptureRef.current;
+    if (sharedCapture) {
+      sharedCapture.getTracks().forEach((track) => track.stop());
+      sharedCaptureRef.current = null;
+    }
+    resetSerialRuntime();
+    setIsDualRecording(false);
+    setIsSubmittingStep(false);
+    setIsWaitingNext(false);
+    setIsClickStepActive(false);
+    setTapFlash(false);
+    setSerialRealtimeTranscript("");
+    setErrorMessage("");
+    onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+  }
+
   const currentStep = steps[stepIndex]!;
   const isLastStep = stepIndex >= steps.length - 1;
   const isClickMode = currentStep.mode === "click";
@@ -234,6 +263,60 @@ export default function MocaMultiStepStage({
     playExclusiveAudioUrl(url, {
       onEnded: () => { onEnd?.(); },
       onError: () => { onEnd?.(); },
+    });
+  }
+
+  function playDevPreviewAudio(url: string, onEnd?: () => void) {
+    stopCurrentAudio();
+    const audio = new Audio(url);
+    audio.preload = "auto";
+    audioRef.current = audio;
+
+    const release = () => {
+      if (audioRef.current === audio) {
+        audioRef.current = null;
+      }
+    };
+
+    audio.onended = () => {
+      release();
+      onEnd?.();
+    };
+    audio.onerror = () => {
+      release();
+      setErrorMessage("提示音播放失败，请点击重播");
+      onEnd?.();
+    };
+
+    void audio.play().catch((err) => {
+      if (audioRef.current !== audio) return;
+      setErrorMessage(`提示音播放被浏览器拦截: ${String(err).slice(0, 80)}`);
+    });
+  }
+
+  function playDevPreviewSequence(
+    urls: string[],
+    activityToken: number,
+    index = 0,
+    onDone?: () => void
+  ) {
+    if (!isActivityCurrent(activityToken)) return;
+    const url = urls[index];
+    if (!url) {
+      onDone?.();
+      return;
+    }
+    playDevPreviewAudio(url, () => {
+      if (!isActivityCurrent(activityToken)) return;
+      const nextIndex = index + 1;
+      if (nextIndex >= urls.length) {
+        onDone?.();
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        playDevPreviewSequence(urls, activityToken, nextIndex, onDone);
+      }, 200);
+      stepAudioTimerRef.current.push(timer);
     });
   }
 
@@ -389,7 +472,7 @@ export default function MocaMultiStepStage({
         return;
       }
 
-      startFlow(voiceSequence, { autoStartRecordingOnEnd: true });
+      startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
     })();
 
     return () => {
@@ -455,7 +538,7 @@ export default function MocaMultiStepStage({
         if (!isActivityCurrent(activityToken)) return;
         stopTransientAudioPlayback();
         cancelFlow();
-        startFlow(voiceSequence, { autoStartRecordingOnEnd: true });
+        startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
       })();
       return;
     }
@@ -521,6 +604,15 @@ export default function MocaMultiStepStage({
     setIsSubmittingStep(true);
     setErrorMessage("");
 
+    if (devPreviewMode) {
+      setIsSubmittingStep(false);
+      setIsWaitingNext(false);
+      if (!isLastStep) {
+        setStepIndex((prev) => prev + 1);
+      }
+      return;
+    }
+
     try {
       await reportClick({
         clicked: `moca_vigilance_ts:${clickTimestampsRef.current
@@ -549,7 +641,7 @@ export default function MocaMultiStepStage({
     if (!isActivityCurrent(activityToken)) return;
     stopTransientAudioPlayback();
     cancelFlow();
-    startFlow(voiceSequence, { autoStartRecordingOnEnd: true });
+    startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
   }
 
   async function handleSerialSevensStopAndSubmit(
@@ -643,6 +735,68 @@ export default function MocaMultiStepStage({
     }
   }
 
+  async function handleReplayPrompt() {
+    const activityToken = beginActivity();
+    if (devPreviewMode) {
+      resetDevPreviewRuntime();
+      if (!isActivityCurrent(activityToken)) return;
+      if (isClickMode) {
+        const [introUrl, sequenceUrl] = currentStep.audioAssets.map((name) => resolveUrl(name));
+        playDevPreviewSequence([introUrl], activityToken, 0, () => {
+          if (!isActivityCurrent(activityToken)) return;
+          clickStartTimeRef.current = performance.now();
+          setIsClickStepActive(true);
+          playDevPreviewSequence([sequenceUrl], activityToken, 0, () => {
+            setIsClickStepActive(false);
+          });
+        });
+        return;
+      }
+      playDevPreviewSequence(
+        currentStep.audioAssets.map((name) => resolveUrl(name)),
+        activityToken
+      );
+      return;
+    } else {
+      await prepareForNextStep();
+    }
+    if (!isActivityCurrent(activityToken)) return;
+
+    if (isClickMode) {
+      const [introUrl, sequenceUrl] = currentStep.audioAssets.map((name) => resolveUrl(name));
+      playManagedAudio(introUrl, () => {
+        if (!isActivityCurrent(activityToken)) return;
+        clickStartTimeRef.current = performance.now();
+        setIsClickStepActive(true);
+        playManagedAudio(sequenceUrl, () => {
+          setIsClickStepActive(false);
+          if (!devPreviewMode) {
+            void handleClickComplete();
+          }
+        });
+      });
+      return;
+    }
+
+    const immediateSequence = voiceSequence.map((item, index) => ({
+      ...item,
+      delayMs: index === 0 ? 0 : item.delayMs,
+    }));
+    startFlow(immediateSequence, {
+      autoStartRecordingOnEnd: !devPreviewMode,
+    });
+  }
+
+  const replayPromptButton = devPreviewMode ? (
+    <button
+      type="button"
+      onClick={() => void handleReplayPrompt()}
+      className="rounded-full border border-emerald-200 bg-emerald-50 px-5 py-2 text-sm font-semibold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-100"
+    >
+      播放/重播当前提示语
+    </button>
+  ) : null;
+
   return (
     <MocaStageFrame
       stage={stage}
@@ -670,7 +824,10 @@ export default function MocaMultiStepStage({
             <p className="text-sm text-slate-400">
               {isClickStepActive ? "请仔细听语音，并按提示点击" : "请先听完提示音，按钮会在可点击时激活"}
             </p>
+            {replayPromptButton}
           </div>
+        ) : devPreviewMode ? (
+          <div className="flex justify-center pb-2">{replayPromptButton}</div>
         ) : isSerialSevensStep ? (
           <MocaFamilyActionButton
             label={streamRecorder.status === "recording" || isDualRecording ? "我说完了" : "认真倾听指导语后作答"}
@@ -709,7 +866,9 @@ export default function MocaMultiStepStage({
                   <div className="mt-3 text-sm text-slate-500">
                     {isSubmittingStep
                       ? "录音已提交，等待后台确认..."
-                      : "引导语播放结束后会自动开始录音"}
+                      : devPreviewMode
+                        ? "开发预览：点击下方按钮播放提示语，不会自动录音或保存"
+                        : "引导语播放结束后会自动开始录音"}
                   </div>
                 ) : null}
               </div>
@@ -731,7 +890,11 @@ export default function MocaMultiStepStage({
             {!isClickMode && !isClickStepActive ? (
               <p className="text-sm text-slate-400">
                 {stepIndex + 1} / {steps.length} -
-                {isSubmittingStep ? " 录音已提交，等待后台确认..." : " 引导语播放结束后会自动开始录音"}
+                {isSubmittingStep
+                  ? " 录音已提交，等待后台确认..."
+                  : devPreviewMode
+                    ? " 开发预览：点击下方按钮播放提示语，不会自动录音或保存"
+                    : " 引导语播放结束后会自动开始录音"}
               </p>
             ) : null}
             {isClickMode && !isClickStepActive && !isWaitingNext ? (

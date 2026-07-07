@@ -10,6 +10,7 @@ type ExclusiveAudioCallbacks = {
 
 let activeAudio: HTMLAudioElement | null = null;
 const PLAYBACK_PIPELINE_SETTLE_MS = 200;
+const UNLOCK_AUDIO_TIMEOUT_MS = 500;
 
 /**
  * Recorder AudioContext registry.
@@ -98,6 +99,16 @@ async function releaseRecorderPipelineForPlayback() {
   await new Promise((resolve) => {
     window.setTimeout(resolve, PLAYBACK_PIPELINE_SETTLE_MS);
   });
+}
+
+async function unlockAudioWithTimeout(unlockAudio?: () => Promise<unknown>) {
+  if (!unlockAudio) return;
+  await Promise.race([
+    unlockAudio(),
+    new Promise((resolve) => {
+      window.setTimeout(resolve, UNLOCK_AUDIO_TIMEOUT_MS);
+    }),
+  ]);
 }
 
 // ---- Debug logging (set DEBUG_AUDIO=false to disable) ----
@@ -280,7 +291,7 @@ export function playExclusiveAudioUrl(
       }
 
       dbg("unlockAudio start", url);
-      await callbacks.unlockAudio?.();
+      await unlockAudioWithTimeout(callbacks.unlockAudio);
       dbg("unlockAudio done", url, {
         released,
         isActive: activeAudio === audio,

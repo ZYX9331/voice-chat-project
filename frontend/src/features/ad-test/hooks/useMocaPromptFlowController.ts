@@ -154,10 +154,14 @@ export function useMocaPromptFlowController() {
 
       const firstDelayMs = Math.max(0, normalizedItems[0].delayMs ?? 0);
       setState(firstDelayMs > 0 ? "waiting_delay" : "playing_sequence");
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        playItemAtIndex(playbackToken, 0);
-      }, firstDelayMs);
+      if (firstDelayMs > 0) {
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          playItemAtIndex(playbackToken, 0);
+        }, firstDelayMs);
+        return;
+      }
+      playItemAtIndex(playbackToken, 0);
     },
     [cancelFlow, playItemAtIndex]
   );

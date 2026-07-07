@@ -41,6 +41,7 @@ type AdTestContainerProps = {
     secondsLeft: number | null;
   }) => void;
   disabled?: boolean;
+  devPreviewMode?: boolean;
   serialSevensDirective?: {
     token: number;
     action: "replay_guidance" | "continue_listening" | "complete" | "give_up";
@@ -60,6 +61,7 @@ export default function AdTestContainer({
   onPrevStage,
   onRecordingStateChange,
   disabled = false,
+  devPreviewMode = false,
   serialSevensDirective,
 }: AdTestContainerProps) {
   if (!isActive) {
@@ -188,6 +190,7 @@ export default function AdTestContainer({
         onAudioReady={onAudioReady}
         onRecordingStateChange={onRecordingStateChange}
         disabled={disabled}
+        devPreviewMode={devPreviewMode}
         serialSevensDirective={serialSevensDirective}
       />
     );

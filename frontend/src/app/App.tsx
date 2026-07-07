@@ -13,7 +13,6 @@ import LoginCard from "@features/auth/components/LoginCard";
 import AdTestPage from "@features/ad-test/pages/AdTestPage";
 import CompanionPage from "@features/companion/pages/CompanionPage";
 import AdScreeningAdminPage from "@features/admin/pages/AdScreeningAdminPage";
-import AsrTestPage from "@features/ad-test/components/AsrTestPage";
 import CompatibilityBanners from "@shared/runtime/CompatibilityBanners";
 
 type LoginScreenProps = {
@@ -92,19 +91,25 @@ export default function App() {
       <CompatibilityBanners />
       <Routes>
         {!isAuthenticated ? (
-          <Route
-            path="*"
-            element={
-              <LoginScreen
-                authEntry={authEntry}
-                onAuthEntryChange={handleAuthEntryChange}
-                onLogin={login}
-                onRegister={register}
-                loading={authLoading}
-                errorMessage={authError}
-              />
-            }
-          />
+          <>
+            <Route
+              path="/dev/ad-test"
+              element={<AdTestPage currentUser={null} />}
+            />
+            <Route
+              path="*"
+              element={
+                <LoginScreen
+                  authEntry={authEntry}
+                  onAuthEntryChange={handleAuthEntryChange}
+                  onLogin={login}
+                  onRegister={register}
+                  loading={authLoading}
+                  errorMessage={authError}
+                />
+              }
+            />
+          </>
         ) : (
           <>
             <Route path="/" element={<Navigate to={authenticatedPath} replace />} />
@@ -117,6 +122,10 @@ export default function App() {
               element={<AdTestPage currentUser={currentUser} onLogout={logout} />}
             />
             <Route
+              path="/dev/ad-test"
+              element={<AdTestPage currentUser={currentUser} onLogout={logout} />}
+            />
+            <Route
               path="/screening-admin"
               element={
                 <AdScreeningAdminPage
@@ -125,7 +134,6 @@ export default function App() {
                 />
               }
             />
-            <Route path="/asr-test" element={<AsrTestPage />} />
             <Route path="*" element={<Navigate to={authenticatedPath} replace />} />
           </>
         )}
