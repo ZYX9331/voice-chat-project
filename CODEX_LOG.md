@@ -22,3 +22,20 @@
 - Follow-up: `audio.play()` was still rejected in the generic flow because playback was delayed outside the user gesture. Added a dev-preview-only immediate `Audio` playback path for the replay button so manual verification playback starts directly from the click handler.
 - Verification: Ran `npm.cmd run build` in `frontend` after each change. Result: passed four times.
 - Browser verification: Opened `http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001`; `Dev 下一题` changed the URL/body to stage 7; the replay button hit-tested to itself; clicking replay produced no in-page playback blocked/failure error.
+
+### Step 4 - Draft and verify full-stack development verification manual
+- Action: Created `docs/dev-verification-manual.md` with project-specific verification instructions for DevTools, React DevTools, Vite HMR, FastAPI Swagger, backend logs/trace ID, git diff/log, tests, and environment separation.
+- Why: User requested a professional full-stack verification manual tied to this repository rather than a generic tutorial.
+- Verification run:
+  - `npm.cmd run build` in `frontend`: passed earlier during Step 3.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: failed due existing lint debt in `frontend/src-backup-2026-05-30` and current source; the manual now documents that lint is executable but not currently a green gate.
+  - `python -m compileall backend/app backend/tests` from repo root: passed syntax listing, but this used global Python.
+  - `python -m unittest backend.tests.test_stage8_11_contracts` from repo root: failed because `app` is not importable from that cwd.
+  - `python -m unittest tests.test_stage8_11_contracts` from `backend`: failed with global Python because FastAPI is not installed there.
+  - `.\venv\Scripts\python.exe -m compileall app tests` from `backend`: passed.
+  - `.\venv\Scripts\python.exe -m unittest tests.test_stage8_11_contracts` from `backend`: passed, 7 tests.
+  - `.\backend\smoke_test.ps1`: blocked by Windows execution policy.
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\backend\smoke_test.ps1`: passed 5, skipped 1 external Ark/TTS check.
+  - `Invoke-WebRequest` checks for `http://127.0.0.1:8001/health` and `http://127.0.0.1:5173`: both returned 200.
+- Result: Updated the manual to use the backend venv Python and the PowerShell Bypass smoke-test command, and to state the current lint limitation truthfully.
