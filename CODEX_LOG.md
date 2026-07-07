@@ -73,3 +73,8 @@
   - `npm.cmd run build` in `frontend`: passed.
   - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
   - `npm.cmd run lint` in `frontend`: still failed, now 39 problems. The previously touched `useStreamRecorder.ts` `prefer-const` item was fixed; remaining lint failures are in broader current source files.
+
+### Step 9 - Record uncertain debug cleanup items instead of deleting them
+- Action: Added `docs/debug-cleanup-pending-confirmation.md`.
+- Why: Several remaining debug-looking items are still required for the current `/dev/ad-test` direct verification flow, are environment-gated frontend mock support, are standalone TTS vendor diagnostic tools, or live in backend files that were already dirty before this task. Per the user's rule, I did not delete uncertain items.
+- Verification: Documentation-only change; no runtime build/test required for this file. I used `rg` to gather references and line numbers.
