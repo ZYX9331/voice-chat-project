@@ -57,3 +57,10 @@
   - `npm.cmd run build` in `frontend`: passed.
   - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
   - `npm.cmd run lint` in `frontend`: still failed, now 40 problems. Remaining failures are broader current-source lint debt and were not introduced by this cleanup.
+
+### Step 7 - Remove unmounted ASR test page
+- Action: Deleted `frontend/src/features/ad-test/components/AsrTestPage.tsx`.
+- Why: The `/asr-test` route had already been removed from `frontend/src/app/App.tsx`; `rg` showed the component was only referenced by its own export. It was a standalone microphone debug page, not product runtime UI.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
