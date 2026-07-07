@@ -78,3 +78,28 @@
 - Action: Added `docs/debug-cleanup-pending-confirmation.md`.
 - Why: Several remaining debug-looking items are still required for the current `/dev/ad-test` direct verification flow, are environment-gated frontend mock support, are standalone TTS vendor diagnostic tools, or live in backend files that were already dirty before this task. Per the user's rule, I did not delete uncertain items.
 - Verification: Documentation-only change; no runtime build/test required for this file. I used `rg` to gather references and line numbers.
+
+### Step 10 - Final verification and stop status
+- Action: Ran final verification after all committed changes.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: failed with 39 existing problems. This is improved from the original 66 problems but is still not a green gate.
+  - `.\venv\Scripts\python.exe -m compileall app tests` in `backend`: passed.
+  - `.\venv\Scripts\python.exe -m unittest tests.test_stage8_11_contracts` in `backend`: passed, 7 tests.
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\backend\smoke_test.ps1`: passed 5, skipped 1 external Ark/TTS check.
+  - Browser check on `http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001`: HTTP 200; Dev buttons enabled and hit-testable; `Dev 下一题` moved URL/body to stage 7; `播放/重播当前提示语` clicked with no console error logs.
+- Completed tasks:
+  - Created branch `chore/dev-manual-and-cleanup`.
+  - Added and verified `docs/dev-verification-manual.md`.
+  - Fixed `/dev/ad-test` direct preview so it works without login/storage and keeps URL state.
+  - Hid visible MoCA debug panels and noisy audio/ASR debug logs.
+  - Removed stale tracked frontend backup source directories.
+  - Removed the unused `AsrTestPage`.
+  - Added `docs/debug-cleanup-pending-confirmation.md`.
+- Not completed:
+  - I did not delete remaining uncertain debug/dev items listed in `docs/debug-cleanup-pending-confirmation.md`.
+  - I did not fix the remaining frontend lint debt because it spans broader current source behavior beyond the cleanup scope.
+  - I did not touch pre-existing dirty backend/frontend files outside this task's staged changes.
+- Last verified implementation commit before this closing-log-only edit: `a1ca778`.
+- Recommended next starting point: open `docs/dev-verification-manual.md` first, then review `docs/debug-cleanup-pending-confirmation.md`, then decide whether to remove or productize `/dev/ad-test` before formal launch.
