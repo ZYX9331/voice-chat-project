@@ -369,7 +369,7 @@ cd C:\Users\ZYX\project\voice-chat-project
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\backend\smoke_test.ps1
 ```
 
-`npm run lint` 也是项目里的真实命令，但当前不是绿色检查：它会扫描 `frontend/src-backup-2026-05-30` 和当前 `src`，并报告已有 lint 债务。因此它适合用来发现问题，暂时不能当作“必须全绿”的提交门禁：
+`npm run lint` 也是项目里的真实命令，但当前不是绿色检查：备份目录已清理后，它仍会在当前 `frontend/src` 中报告已有 lint 债务。因此它适合用来发现问题，暂时不能当作“必须全绿”的提交门禁：
 
 ```powershell
 cd C:\Users\ZYX\project\voice-chat-project\frontend

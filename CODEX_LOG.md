@@ -39,3 +39,13 @@
   - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\backend\smoke_test.ps1`: passed 5, skipped 1 external Ark/TTS check.
   - `Invoke-WebRequest` checks for `http://127.0.0.1:8001/health` and `http://127.0.0.1:5173`: both returned 200.
 - Result: Updated the manual to use the backend venv Python and the PowerShell Bypass smoke-test command, and to state the current lint limitation truthfully.
+
+### Step 5 - Remove tracked frontend backup source directories
+- Action: Deleted `frontend/src-backup-2026-05-30` and `frontend/src/features/ad-test/components/moca/ui-backups-2026-05-31`.
+- Why: These were dated backup copies of old source code, not product runtime code. They were also being scanned by ESLint and contributed stale errors, which interfered with the regular verification workflow requested by the user.
+- Safety check: Resolved both absolute paths before deletion and confirmed they were inside `C:\Users\ZYX\project\voice-chat-project`.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: still failed, but the count dropped from 66 problems to 41 problems. Remaining lint failures are in current source files, not the deleted backup directories.
+- Documentation update: Updated `docs/dev-verification-manual.md` so it no longer says lint scans `frontend/src-backup-2026-05-30`.
