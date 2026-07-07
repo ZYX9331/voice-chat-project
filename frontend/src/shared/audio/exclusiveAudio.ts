@@ -111,9 +111,8 @@ async function unlockAudioWithTimeout(unlockAudio?: () => Promise<unknown>) {
   ]);
 }
 
-// ---- Debug logging (set DEBUG_AUDIO=false to disable) ----
-const DEBUG_AUDIO = true;
-console.log("[audio] exclusiveAudio loaded");
+// Enable only while diagnosing playback pipeline issues.
+const DEBUG_AUDIO = false;
 
 function dbg(label: string, url: string, extra?: Record<string, unknown>) {
   if (!DEBUG_AUDIO) return;

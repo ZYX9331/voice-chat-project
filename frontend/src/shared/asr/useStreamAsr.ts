@@ -55,6 +55,19 @@ export type UseStreamAsrReturn = {
 const PCM_SAMPLE_RATE = 16000;
 const CHUNK_MS = 200;
 const SAMPLES_PER_CHUNK = Math.round((PCM_SAMPLE_RATE * CHUNK_MS) / 1000);
+const DEBUG_STREAM_ASR = false;
+
+function debugStreamAsrLog(...args: unknown[]) {
+  if (DEBUG_STREAM_ASR) {
+    console.log(...args);
+  }
+}
+
+function debugStreamAsrWarn(...args: unknown[]) {
+  if (DEBUG_STREAM_ASR) {
+    console.warn(...args);
+  }
+}
 
 // ---- Audio DSP ----
 
@@ -185,7 +198,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       if (gen !== genRef.current) { stream.getTracks().forEach((t) => t.stop()); return; }
       streamRef.current = stream;
       trackMediaStream(stream);
-      console.log("[useStreamAsr] getUserMedia OK", {
+      debugStreamAsrLog("[useStreamAsr] getUserMedia OK", {
         tracks: stream.getAudioTracks().map(t => ({ muted: t.muted, readyState: t.readyState, label: t.label })),
       });
 
@@ -193,7 +206,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       audioCtxRef.current = audioCtx;
       registerRecorderAudioContext(audioCtx);
       const inputSampleRate = audioCtx.sampleRate;
-      console.log("[useStreamAsr] AudioContext created", {
+      debugStreamAsrLog("[useStreamAsr] AudioContext created", {
         state: audioCtx.state,
         sampleRate: inputSampleRate,
         gen,
@@ -211,10 +224,10 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
 
       ws.onopen = () => {
         if (gen !== genRef.current) return;
-        console.log("[useStreamAsr] WS open, ctx.state:", audioCtx.state);
+        debugStreamAsrLog("[useStreamAsr] WS open, ctx.state:", audioCtx.state);
         audioCtx.resume().then(() => {
           if (gen !== genRef.current) return;
-          console.log("[useStreamAsr] resume() resolved, ctx.state:", audioCtx.state);
+          debugStreamAsrLog("[useStreamAsr] resume() resolved, ctx.state:", audioCtx.state);
           if (audioCtx.state !== "running") {
             console.error("[useStreamAsr] ctx still NOT running after resume!");
             setError(`AudioContext 无法启动 (state=${audioCtx.state})`);
@@ -225,7 +238,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
           gainNode.gain.value = 0;
           processor.connect(gainNode);
           gainNode.connect(audioCtx.destination);
-          console.log("[useStreamAsr] audio graph connected OK");
+          debugStreamAsrLog("[useStreamAsr] audio graph connected OK");
         }).catch((e) => {
           console.error("[useStreamAsr] resume() rejected:", e);
         });
@@ -257,7 +270,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       };
       ws.onclose = (ev) => {
         if (gen !== genRef.current) return;
-        console.warn("[useStreamAsr] websocket closed", {
+        debugStreamAsrWarn("[useStreamAsr] websocket closed", {
           code: ev.code,
           reason: ev.reason,
           wasClean: ev.wasClean,
@@ -268,7 +281,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       };
 
       let procCallCount = 0;
-      let procLogEvery = 20;
+      const procLogEvery = 20;
       processor.onaudioprocess = (ev) => {
         if (gen !== genRef.current) return;
         procCallCount++;
@@ -277,7 +290,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
         const rms = computeRms(resampled);
         if (procCallCount % procLogEvery === 1) {
           const track = streamRef.current?.getAudioTracks()[0];
-          console.log("[useStreamAsr] onaudioprocess", {
+          debugStreamAsrLog("[useStreamAsr] onaudioprocess", {
             call: procCallCount,
             rms: Number(rms.toFixed(6)),
             ctxState: audioCtx.state,
@@ -339,7 +352,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
         return;
       }
       stopTimerRef.current = null;
-      console.warn("[useStreamAsr] stop timeout finalize", { stopGen });
+      debugStreamAsrWarn("[useStreamAsr] stop timeout finalize", { stopGen });
       cleanup();
       setStatus("idle");
     }, 3000);

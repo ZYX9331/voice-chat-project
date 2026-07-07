@@ -33,7 +33,7 @@ import MocaFamilyPromptShell from "@features/ad-test/components/moca/MocaFamilyP
 const SERIAL_SEVENS_DEBUG_TAG = "serial7-ui-2026-05-27-01";
 const SERIAL_SEVENS_TARGET_COUNT = 5;
 const SERIAL_SEVENS_TIMEOUT_MS = 10_000;
-const HIDE_DEBUG_STEP_SKIP_FOR_DEMO = false;
+const HIDE_DEBUG_STEP_SKIP_FOR_DEMO = true;
 
 type MocaMultiStepStageProps = {
   battery: TestBattery;
@@ -415,16 +415,6 @@ export default function MocaMultiStepStage({
     if (!autoPlayAudioUrl.trim()) return;
     onAutoPlayHandled();
   }, [autoPlayAudioUrl, onAutoPlayHandled]);
-
-  useEffect(() => {
-    if (!isSerialSevensStep) return;
-    console.info("[MocaMultiStepStage:serial-sevens]", {
-      debugTag: SERIAL_SEVENS_DEBUG_TAG,
-      stage,
-      stepIndex,
-      origin: window.location.origin,
-    });
-  }, [isSerialSevensStep, stage, stepIndex]);
 
   useEffect(() => {
     return subscribeDebugPauseRecording(() => {
@@ -919,7 +909,7 @@ export default function MocaMultiStepStage({
                 error={streamRecorder.error || null}
                 debug={streamRecorder.debug}
                 label="实时 ASR 转写"
-                showDebug
+                showDebug={false}
                 debugTag={SERIAL_SEVENS_DEBUG_TAG}
               />
             }
@@ -948,7 +938,7 @@ export default function MocaMultiStepStage({
               serverReceivedChunks: 0,
             }}
             label="录音题调试面板"
-            showDebug
+            showDebug={false}
             debugTag={`stage${stage}-step${stepIndex + 1}-voice-ui`}
           />
         ) : null}

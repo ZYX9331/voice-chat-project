@@ -49,3 +49,11 @@
   - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
   - `npm.cmd run lint` in `frontend`: still failed, but the count dropped from 66 problems to 41 problems. Remaining lint failures are in current source files, not the deleted backup directories.
 - Documentation update: Updated `docs/dev-verification-manual.md` so it no longer says lint scans `frontend/src-backup-2026-05-30`.
+
+### Step 6 - Hide visible MoCA debug panels and close noisy audio/ASR debug logs
+- Action: Set `exclusiveAudio` default audio debugging to off and removed its unconditional load log. Hid MoCA `AsrTranscriptPanel` debug details by changing `showDebug` usages to `showDebug={false}`. Hid the multi-step "skip current subquestion" debug control by setting `HIDE_DEBUG_STEP_SKIP_FOR_DEMO = true`. Removed the serial-sevens console info effect. Wrapped high-frequency `useStreamAsr` connection/audio process logs behind a disabled debug helper while keeping real error logs.
+- Why: These were developer-only debug surfaces or noisy console traces that should not distract from regular product verification.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: still failed, now 40 problems. Remaining failures are broader current-source lint debt and were not introduced by this cleanup.
