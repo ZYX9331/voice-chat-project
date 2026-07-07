@@ -23,7 +23,6 @@ type StreamRecorderState = {
 const PCM_SAMPLE_RATE = 16000;
 const CHUNK_MS = 200;
 const SAMPLES_PER_CHUNK = Math.round((PCM_SAMPLE_RATE * CHUNK_MS) / 1000);
-const WS_DEBUG_TAG = "ws-debug-2026-05-27-01";
 
 function resampleFloat32(
   input: Float32Array,
@@ -144,12 +143,6 @@ export function useStreamRecorder() {
         const wsUrlWithAuth = wsUrl.includes("?")
           ? `${wsUrl}&token=${encodeURIComponent(wsToken)}`
           : `${wsUrl}?token=${encodeURIComponent(wsToken)}`;
-        console.info("[useStreamRecorder:start]", {
-          debugTag: WS_DEBUG_TAG,
-          wsUrl,
-          wsUrlWithAuth,
-          hasToken: Boolean(wsToken),
-        });
         setState((prev) => ({
           ...prev,
           debugUrl: wsUrlWithAuth,
@@ -210,7 +203,6 @@ export function useStreamRecorder() {
             gainNode.gain.value = 0;
             processor.connect(gainNode);
             gainNode.connect(audioCtx.destination);
-            console.info("[useStreamRecorder] audio graph connected, ctx.state:", audioCtx.state, "inputSampleRate:", inputSampleRate);
           });
           setState((prev) => ({
             ...prev,
@@ -247,23 +239,17 @@ export function useStreamRecorder() {
           if (gen !== connectionGenRef.current) return;
           setState((prev) => ({
             ...prev,
-            error: `WebSocket连接失败 [${WS_DEBUG_TAG}] hasToken=${String(Boolean(wsToken))} url=${wsUrlWithAuth}`,
+            error: "Recording connection failed. Please check login and network.",
           }));
         };
 
         ws.onclose = (ev) => {
           if (gen !== connectionGenRef.current) return;
-          console.info("[useStreamRecorder:close]", {
-            debugTag: WS_DEBUG_TAG,
-            code: ev.code,
-            reason: ev.reason,
-            wasClean: ev.wasClean,
-          });
           if (ev.code === 4001) {
             setState((prev) => ({
               ...prev,
               status: "idle",
-              error: `登录失效，请重新登录后再试 [${WS_DEBUG_TAG}] hasToken=${String(Boolean(wsToken))} url=${wsUrlWithAuth}`,
+              error: "Login expired. Please sign in again.",
             }));
             return;
           }
@@ -279,14 +265,6 @@ export function useStreamRecorder() {
           const input = event.inputBuffer.getChannelData(0);
           const resampled = resampleFloat32(input, inputSampleRate, PCM_SAMPLE_RATE);
           const rms = computeRms(resampled);
-
-          // Debug: detect silent input (possible causes: AEC suppression, track muted, ctx suspended)
-          if (rms === 0 && streamRef.current) {
-            const track = streamRef.current.getAudioTracks()[0];
-            if (track) {
-              console.warn("[useStreamRecorder] input rms=0, track.muted:", track.muted, "track.readyState:", track.readyState, "ctx.state:", audioCtx.state);
-            }
-          }
 
           setState((prev) => ({
             ...prev,
@@ -312,10 +290,6 @@ export function useStreamRecorder() {
             // 无论 WS 是否断开都要追踪计数；断开后不再 send
             if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
               wsRef.current.send(pcm.buffer);
-            } else {
-              console.warn(
-                `[useStreamRecorder:onaudioprocess] dropping pcm chunk: ws=${String(Boolean(wsRef.current))} readyState=${wsRef.current?.readyState ?? "null"} gen=${gen}`
-              );
             }
             setState((prev) => ({
               ...prev,
@@ -329,14 +303,10 @@ export function useStreamRecorder() {
         // Audio graph connected in ws.onopen (after WebSocket is ready)
       } catch (err) {
         if (gen !== connectionGenRef.current) return;
-        const wsToken = token || localStorage.getItem(AUTH_TOKEN_KEY) || "";
-        const wsUrlWithAuth = wsUrl.includes("?")
-          ? `${wsUrl}&token=${encodeURIComponent(wsToken)}`
-          : `${wsUrl}?token=${encodeURIComponent(wsToken)}`;
         setState((prev) => ({
           ...prev,
           status: "idle",
-          error: `${String(err)} [${WS_DEBUG_TAG}] hasToken=${String(Boolean(wsToken))} url=${wsUrlWithAuth}`,
+          error: String(err),
         }));
         cleanup();
       }
@@ -350,19 +320,16 @@ export function useStreamRecorder() {
     }
     setState((prev) => ({ ...prev, status: "stopping" }));
 
-    let timeoutId: number | undefined;
-    const finalize = () => {
-      if (timeoutId != null) {
-        window.clearTimeout(timeoutId);
-      }
+    function finalize() {
+      window.clearTimeout(timeoutId);
       cleanup();
       setState((prev) => ({
         ...prev,
         status: "idle",
       }));
-    };
+    }
 
-    timeoutId = window.setTimeout(finalize, 3000);
+    const timeoutId = window.setTimeout(finalize, 3000);
 
     const wsCurrent = wsRef.current;
     if (wsCurrent) {

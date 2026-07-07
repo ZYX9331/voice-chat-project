@@ -52,39 +52,18 @@ export function useTtsPlayback() {
     audio.preload = "auto";
     audio.autoplay = false;
     audio.controls = false;
-    audio.onloadedmetadata = () =>
-      console.log("[tts] merged audio loadedmetadata", {
-        readyState: audio.readyState,
-        networkState: audio.networkState,
-        duration: audio.duration,
-      });
-    audio.oncanplay = () =>
-      console.log("[tts] merged audio canplay", {
-        readyState: audio.readyState,
-        networkState: audio.networkState,
-        duration: audio.duration,
-      });
-    audio.oncanplaythrough = () =>
-      console.log("[tts] merged audio canplaythrough", {
-        readyState: audio.readyState,
-        networkState: audio.networkState,
-        duration: audio.duration,
-      });
     audio.onplay = () => {
       mergedPlaybackStartedRef.current = true;
       setTtsIsPlaying(true);
-      console.log("[tts] merged audio play");
     };
     audio.onpause = () => {
       setTtsIsPlaying(false);
-      console.log("[tts] merged audio pause");
     };
     audio.onended = () => {
       setTtsIsPlaying(false);
-      console.log("[tts] merged audio ended");
     };
     audio.onerror = () =>
-      console.log("[tts] merged audio error", {
+      console.error("[tts] merged audio error", {
         readyState: audio.readyState,
         networkState: audio.networkState,
         errorCode: audio.error?.code ?? null,
@@ -96,38 +75,28 @@ export function useTtsPlayback() {
   function clearIncomingChunkBuffer() {
     incomingChunksRef.current = [];
     totalIncomingBytesRef.current = 0;
-    console.log("[tts] clearIncomingChunkBuffer");
-    // Helps locate unexpected clears during stream ingestion.
-    console.trace("[tts] clearIncomingChunkBuffer trace");
   }
 
   function beginIncomingTtsStream() {
     if (incomingStreamActiveRef.current) return;
     clearIncomingChunkBuffer();
     incomingStreamActiveRef.current = true;
-    console.log("[tts] beginIncomingTtsStream");
   }
 
   function endIncomingTtsStream() {
     incomingStreamActiveRef.current = false;
-    console.log("[tts] endIncomingTtsStream");
   }
 
   function disposeMergedPlaybackResource(force = false) {
     const audio = mergedAudioRef.current;
     if (audio && force) {
       audio.pause();
-      console.log("[tts] audio paused for dispose");
       audio.removeAttribute("src");
       audio.load();
-      console.log("[tts] audio src cleared");
     }
 
     if (mergedBlobUrlRef.current) {
-      if (!force) {
-        console.log("[tts] disposeMergedPlaybackResource skipped (preserve merged url)", mergedBlobUrlRef.current);
-      } else {
-        console.log("[tts] blob revoked", mergedBlobUrlRef.current);
+      if (force) {
         URL.revokeObjectURL(mergedBlobUrlRef.current);
         mergedBlobUrlRef.current = null;
       }
@@ -136,7 +105,6 @@ export function useTtsPlayback() {
 
   function resetTtsPlayback() {
     if (incomingStreamActiveRef.current) {
-      console.warn("[tts] resetTtsPlayback ignored (incoming stream active)");
       return;
     }
 
@@ -163,21 +131,10 @@ export function useTtsPlayback() {
     const idx = index ?? incomingChunksRef.current.length;
     setTtsPlayerVisible(true);
     setTtsCurrentSegmentIndex(idx);
-    console.log("[tts] appendIncomingTtsChunk", {
-      index: idx,
-      bytes: bytes.length,
-      totalBytes: totalIncomingBytesRef.current,
-    });
   }
 
   function playMergedIncomingTts() {
-    console.log("[tts] playMergedIncomingTts", {
-      chunks: incomingChunksRef.current.length,
-      totalBytes: totalIncomingBytesRef.current,
-    });
-
     if (incomingChunksRef.current.length === 0) {
-      console.warn("[tts] playMergedIncomingTts called with empty buffer");
       endIncomingTtsStream();
       return null;
     }
@@ -196,14 +153,6 @@ export function useTtsPlayback() {
     const url = URL.createObjectURL(blob);
     mergedBlobUrlRef.current = url;
 
-    console.log("[tts] merged blob created", {
-      chunks: incomingChunksRef.current.length,
-      totalBytes,
-      blobSize: blob.size,
-      blobType: blob.type,
-      url,
-    });
-
     const audio = getMergedAudio();
     audio.src = url;
     audio.load();
@@ -218,7 +167,6 @@ export function useTtsPlayback() {
           .play()
           .then(() => {
             dismissAudioAutoplayBlocked();
-            console.log("[tts] merged blob play started");
           })
           .catch((err) => {
             notifyAudioAutoplayBlocked();

@@ -167,7 +167,6 @@ export function useTextChat({
 
           if (event.type === "audio_segment") {
             if (event.audio) {
-              console.log(`[tts] received audio_segment idx=${event.index ?? "?"} base64_len=${event.audio.length}`);
               audioChunkBase64Ref.current.push(event.audio);
               if (!ttsStreamStartedRef.current) {
                 beginIncomingTtsStream();
@@ -180,10 +179,8 @@ export function useTextChat({
           }
 
           if (event.type === "audio_done") {
-            console.log("[tts] received audio_done");
             ttsAudioDoneRef.current = true;
             const mergedUrl = playMergedIncomingTts();
-            console.log("[tts] mergedUrl returned", mergedUrl);
             if (mergedUrl) {
               setMessages((prev) =>
                 prev.map((m) =>
@@ -191,7 +188,6 @@ export function useTextChat({
                 )
               );
               setAutoPlayAudioUrl(mergedUrl);
-              console.log("[tts] assistant message audioUrl attached", mergedUrl);
             }
             audioChunkBase64Ref.current = [];
             ttsStreamStartedRef.current = false;

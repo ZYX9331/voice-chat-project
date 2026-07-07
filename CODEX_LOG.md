@@ -64,3 +64,12 @@
 - Verification:
   - `npm.cmd run build` in `frontend`: passed.
   - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+
+### Step 8 - Remove chat TTS and legacy recorder debug console output
+- Action: Removed high-frequency TTS playback, text-chat SSE audio, and legacy stream-recorder `console.log` / `console.info` / `console.warn` traces. Also removed recorder error text that exposed debug tags, token presence, and tokenized WebSocket URLs to the UI.
+- Why: These logs were one-off runtime diagnostics for audio/SSE troubleshooting, not product behavior. They made Console-based verification noisy and risked exposing implementation details during demos.
+- Verification:
+  - `rg -n "console\.(log|info|debug|trace|warn)"` on the three touched files: no matches.
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: still failed, now 39 problems. The previously touched `useStreamRecorder.ts` `prefer-const` item was fixed; remaining lint failures are in broader current source files.
