@@ -5,14 +5,14 @@ type ComposerProps = {
   status: string;
   isUploading: boolean;
   isHydratingSession: boolean;
-  levelPct: number;
+  levelPct?: number;
   textInput: string;
   onTextChange: (value: string) => void;
   onTextKeyDown: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
   onSendText: () => void;
   canSendText: boolean;
   onRecordClick: () => void;
-  onNewChat: () => void;
+  onNewChat?: () => void;
   voiceEnabled?: boolean;
 };
 

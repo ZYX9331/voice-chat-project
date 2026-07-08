@@ -113,3 +113,22 @@
   - `npm.cmd run lint` in `frontend`: still failed with the same 39 existing problems; no new lint category was introduced by this fix.
   - Asset existence check: stage 6 and stage 7 prompt files under `assessment-banks/moca-8.3-mandarin/assets/tts-audio` all exist, and direct HTTP requests for `06-1-digit-span-forward.mp3` and `06-3-vigilance.mp3` returned 200.
   - Browser limitation: the in-app browser had no authenticated `/ad-test` session and stopped at the login-entry page, so I could not fully automate the real logged-in path to stage 6 in this environment.
+
+### Step 12 - Unblock `/dev/ad-test` direct entry and remove false slow-network friction
+- Action:
+  - Updated `frontend/src/app/App.tsx` so `/dev/ad-test` no longer waits for auth bootstrap before rendering.
+  - Updated `frontend/src/features/ad-test/pages/AdTestPage.tsx` so dev direct-entry mode always hides compatibility banners.
+  - Updated `frontend/src/features/chat/components/Composer.tsx` to make `levelPct` and `onNewChat` optional, which restored the current frontend build without depending on unrelated dirty changes in `CompanionPage.tsx`.
+- Why:
+  - The user reported the direct stage URL still felt like it could not enter or was very laggy.
+  - `App.tsx` was still globally gated by `authLoading`, so the dev-only route could be blocked by login bootstrap despite the product requirement that this path should work without login.
+  - The compatibility slow-network banner was showing on the dev route and making the page look stalled even when the screen had already loaded.
+  - The first verification build failed on a pre-existing `ComposerProps`/`CompanionPage` mismatch; making the unused props optional fixed the gate without bundling unrelated `CompanionPage.tsx` edits into this task.
+- Verification:
+  - Runtime status check: `5173` and `8001` were both listening locally during verification.
+  - `curl.exe -I "http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001"`: HTTP 200.
+  - In-app browser verification on `http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001`: page rendered directly into stage 6, debug buttons visible and enabled, and the slow-network compatibility banner no longer appeared.
+  - In-app browser verification on `http://localhost:5173/dev/ad-test?stage=6&patientId=10001`: page also rendered successfully.
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+- Current safe stopping point after this step: working tree contains this verified fix plus other unrelated user changes already present before/alongside the task. If continuing tomorrow, start from the latest commit after staging only the task-owned hunks, then re-check `/dev/ad-test` and stage 8-11 audio playback behavior.

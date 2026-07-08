@@ -1222,10 +1222,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const shouldHideCompatibilityBanners =
-      hasStartedTest &&
-      activeBattery === "moca-8.3-mandarin" &&
-      currentStage >= 1 &&
-      currentStage <= 3;
+      isDevStageDirectMode ||
+      (hasStartedTest &&
+        activeBattery === "moca-8.3-mandarin" &&
+        currentStage >= 1 &&
+        currentStage <= 3);
 
     document.body.dataset.hideCompatibilityBanners = shouldHideCompatibilityBanners
       ? "true"
@@ -1234,7 +1235,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     return () => {
       document.body.dataset.hideCompatibilityBanners = "false";
     };
-  }, [activeBattery, currentStage, hasStartedTest]);
+  }, [activeBattery, currentStage, hasStartedTest, isDevStageDirectMode]);
 
   useEffect(() => {
     currentStageRef.current = currentStage;

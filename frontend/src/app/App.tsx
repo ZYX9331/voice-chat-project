@@ -46,6 +46,8 @@ function LoginScreen({
 }
 
 export default function App() {
+  const isDevAdTestRoute =
+    typeof window !== "undefined" && window.location.pathname === "/dev/ad-test";
   const {
     currentUser,
     isAuthenticated,
@@ -69,7 +71,7 @@ export default function App() {
 
   const authenticatedPath = resolveAuthenticatedPath(currentUser, authEntry);
 
-  if (authLoading) {
+  if (authLoading && !isDevAdTestRoute) {
     return (
       <AuthScreen
         entry={authEntry}
