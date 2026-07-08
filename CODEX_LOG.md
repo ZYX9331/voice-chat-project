@@ -103,3 +103,13 @@
   - I did not touch pre-existing dirty backend/frontend files outside this task's staged changes.
 - Last verified implementation commit before this closing-log-only edit: `a1ca778`.
 - Recommended next starting point: open `docs/dev-verification-manual.md` first, then review `docs/debug-cleanup-pending-confirmation.md`, then decide whether to remove or productize `/dev/ad-test` before formal launch.
+
+### Step 11 - Fix stage 6 managed prompt playback path
+- Action: Updated `frontend/src/features/ad-test/components/moca/MocaMultiStepStage.tsx` so its managed prompt playback path now uses `useCompatibility()` and passes `unlockAudio`, `dismissAudioAutoplayBlocked`, and `notifyAudioAutoplayBlocked` into `playExclusiveAudioUrl(...)`.
+- Why: `MocaMultiStepStage` was bypassing the shared autoplay-unlock path used by `MocaDrawingStage` and other working components. Stage 6 includes a click-mode substep that uses `playManagedAudio(...)`; if that path starts without browser-recognized user gesture state, the prompt audio can be blocked even in normal screening mode.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+  - `npm.cmd run lint` in `frontend`: still failed with the same 39 existing problems; no new lint category was introduced by this fix.
+  - Asset existence check: stage 6 and stage 7 prompt files under `assessment-banks/moca-8.3-mandarin/assets/tts-audio` all exist, and direct HTTP requests for `06-1-digit-span-forward.mp3` and `06-3-vigilance.mp3` returned 200.
+  - Browser limitation: the in-app browser had no authenticated `/ad-test` session and stopped at the login-entry page, so I could not fully automate the real logged-in path to stage 6 in this environment.

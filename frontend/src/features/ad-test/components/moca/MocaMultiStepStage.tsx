@@ -23,6 +23,7 @@ import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 import { useStreamAsr } from "@shared/asr/useStreamAsr";
 import { AsrTranscriptPanel } from "@shared/asr/AsrTranscriptPanel";
 import { useSerialRawRecorder } from "@features/ad-test/hooks/useSerialRawRecorder";
+import { useCompatibility } from "@shared/runtime/useCompatibility";
 import {
   classifySerialSevensText,
   extractSerialSevensNumbers,
@@ -95,6 +96,11 @@ export default function MocaMultiStepStage({
   const activityTokenRef = useRef(0);
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
+  const {
+    unlockAudio,
+    dismissAudioAutoplayBlocked,
+    notifyAudioAutoplayBlocked,
+  } = useCompatibility();
 
   const beginActivity = useCallback(() => {
     activityTokenRef.current += 1;
@@ -261,8 +267,18 @@ export default function MocaMultiStepStage({
     stopCurrentAudio();
     audioRef.current = null; // exclusiveAudio now owns the instance
     playExclusiveAudioUrl(url, {
+      unlockAudio,
+      stopOnDispose: false,
+      onStarted: () => {
+        dismissAudioAutoplayBlocked();
+        setErrorMessage("");
+      },
       onEnded: () => { onEnd?.(); },
-      onError: () => { onEnd?.(); },
+      onError: () => {
+        notifyAudioAutoplayBlocked();
+        setErrorMessage("提示音播放失败，请点击页面后重试。");
+        onEnd?.();
+      },
     });
   }
 
