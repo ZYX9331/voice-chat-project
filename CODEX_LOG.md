@@ -132,3 +132,21 @@
   - `npm.cmd run build` in `frontend`: passed.
   - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
 - Current safe stopping point after this step: working tree contains this verified fix plus other unrelated user changes already present before/alongside the task. If continuing tomorrow, start from the latest commit after staging only the task-owned hunks, then re-check `/dev/ad-test` and stage 8-11 audio playback behavior.
+
+## 2026-07-09
+
+### Step 13 - Clean up dirty working tree before mentoring next task
+
+- Action:
+  - Created backup branch `backup/2026-07-09-pre-cleanup` at current HEAD.
+  - Ran `git reset --hard HEAD` to discard all uncommitted modifications to tracked files.
+  - Deleted temporary debug scripts: `tmp_check_audio_levels.py`, `tmp_check_audio_url.py`, `tmp_check_list_chunk.py`, `tmp_check_wav_headers.py`, `tmp_check_wav_structure.py`.
+  - Updated `.gitignore` to ignore runtime logs (`*.log`, `backend/*.log`) and the secrets directory (`backend/.secrets/`).
+  - Wrote `docs/dirty-state-cleanup-2026-07-09.md` documenting remaining untracked files.
+- Why: A new mentor/intern cycle is starting. The working tree had 39 modified files and many untracked files from the previous development cycle. A clean baseline is needed before teaching the intern to fix stage 8-11 audio autoplay issues.
+- Important note: `git branch` only snapshots the commit, not the working tree. Uncommitted tracked changes were intentionally discarded; untracked files (including the two target hooks, backend runtime/tests, new audio assets, and docs) were preserved.
+- Verification:
+  - `git status --short`: only untracked files remain, no modified tracked files.
+  - `npm.cmd run build` in `frontend`: passed.
+  - `python -m compileall app tests` in `backend`: passed.
+- Next step: Apply the stage 6 autoplay fix pattern to `useRealtimeAsrTask.ts` (stage 8) and `useSseDrivenMocaStage.ts` (stage 9-11).

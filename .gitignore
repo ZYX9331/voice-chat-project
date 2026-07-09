@@ -32,3 +32,10 @@ frontend/.vite/
 ngrok.exe
 ngrok-v3-stable-windows-amd64.zip
 ngrok-v3-stable-windows-amd64/
+
+# Runtime logs
+*.log
+backend/*.log
+
+# Secrets
+backend/.secrets/
