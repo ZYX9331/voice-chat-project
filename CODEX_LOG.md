@@ -150,3 +150,22 @@
   - `npm.cmd run build` in `frontend`: passed.
   - `python -m compileall app tests` in `backend`: passed.
 - Next step: Apply the stage 6 autoplay fix pattern to `useRealtimeAsrTask.ts` (stage 8) and `useSseDrivenMocaStage.ts` (stage 9-11).
+
+### Step 14 - Apply audio autoplay unlock to stage 8-11 hooks
+
+- Action:
+  - Updated `frontend/src/features/ad-test/hooks/useRealtimeAsrTask.ts` (used by stage 8 verbal fluency):
+    - Imported `useCompatibility` from `@shared/runtime/useCompatibility`.
+    - Destructured `unlockAudio`, `dismissAudioAutoplayBlocked`, `notifyAudioAutoplayBlocked`.
+    - Passed them into `playExclusiveAudioUrl(...)` inside `playPromptAudio`.
+  - Updated `frontend/src/features/ad-test/hooks/useSseDrivenMocaStage.ts` (used by stage 9-11 abstraction/orientation/recall):
+    - Imported `useCompatibility`.
+    - Destructured the same three callbacks.
+    - Passed them into `playExclusiveAudioUrl(...)` inside `playAudioSequence`.
+- Why: These hooks called `playExclusiveAudioUrl` directly without the shared autoplay-unlock path. Under browser autoplay policies, prompt audio in stage 8-11 could be blocked, just like stage 6 before its fix. The `startFlow` path in `useMocaPromptFlowController` was already safe; only the direct playback paths needed patching.
+- What was not changed:
+  - `MocaCompletionStage.tsx` and `AdTestPage.tsx` also have direct `playExclusiveAudioUrl` calls with missing/unlockAudio patterns, but they are outside the stage 8-11 scope and were left for a follow-up task.
+- Verification:
+  - `npm.cmd run build` in `frontend`: passed.
+  - `npm.cmd run test:sketch-canvas` in `frontend`: passed, 5 tests.
+- Commit: `07314f7` `fix: apply audio autoplay unlock to stage 8-11 hooks`.
