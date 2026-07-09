@@ -1023,6 +1023,74 @@
   color: #c2410c;
 }
 
+.review-admin-proto-flag-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr);
+  gap: 14px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed #fcd34d;
+}
+
+.review-admin-proto-preview-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.review-admin-proto-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-admin-proto-preview-card span {
+  font-size: 12px;
+  font-weight: 700;
+  color: #92400e;
+}
+
+.review-admin-proto-preview-card img {
+  width: 100%;
+  height: 180px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #fffef5;
+}
+
+.review-admin-proto-preview-card.secondary {
+  background: #fffbeb;
+}
+
+.review-admin-reference-panel {
+  padding: 12px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffef5;
+}
+
+.review-admin-reference-panel h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: #92400e;
+}
+
+.review-admin-reference-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #475569;
+}
+
 .review-admin-card {
   border: 1px solid #e2e8f0;
   border-radius: 6px;
@@ -1615,6 +1683,31 @@
   -webkit-overflow-scrolling: touch;
 }
 
+.review-admin-reference-modal {
+  width: min(960px, 100%);
+}
+
+.review-admin-reference-body {
+  padding-top: 18px;
+}
+
+.review-admin-reference-image-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 320px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.review-admin-reference-image {
+  width: 100%;
+  max-height: 72vh;
+  object-fit: contain;
+}
+
 .review-admin-history-row {
   display: flex;
   align-items: center;
@@ -1748,6 +1841,11 @@
 
   .review-admin-proto-flag-actions {
     flex-wrap: wrap;
+  }
+
+  .review-admin-proto-flag-preview,
+  .review-admin-proto-preview-grid {
+    grid-template-columns: 1fr;
   }
 
   .review-admin-systembar-right {

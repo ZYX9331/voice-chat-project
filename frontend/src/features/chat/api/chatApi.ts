@@ -254,7 +254,7 @@ export async function streamSSE(
 export async function requestFullTts(
   text: string,
   sessionId?: string,
-  options?: { cacheKey?: string }
+  options?: { cacheKey?: string; messageId?: string }
 ) {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -264,11 +264,17 @@ export async function requestFullTts(
       return mockRequestFullTts();
     }
 
-    const payload: { text: string; sessionId?: string | null; cacheKey?: string } = {
+    const payload: {
+      text: string;
+      sessionId?: string | null;
+      cacheKey?: string;
+      messageId?: string;
+    } = {
       text: trimmed,
     };
     if (sessionId) payload.sessionId = sessionId;
     if (options?.cacheKey?.trim()) payload.cacheKey = options.cacheKey.trim();
+    if (options?.messageId?.trim()) payload.messageId = options.messageId.trim();
 
     const res = await fetch(`${API_BASE}/tts/full`, {
       method: "POST",

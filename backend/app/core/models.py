@@ -8,12 +8,15 @@ class TextChatRequest(BaseModel):
     promptMode: str | None = None
     systemPromptOverride: str | None = None
     stage: int | None = None
+    assistantMessageId: str | None = None
+    ttsEnabled: bool | None = True
 
 
 class TtsFullRequest(BaseModel):
     text: str
     sessionId: str | None = None
     cacheKey: str | None = None
+    messageId: str | None = None
 
 
 class LoginRequest(BaseModel):

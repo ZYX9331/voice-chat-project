@@ -34,6 +34,7 @@ type UseAudioChatParams = {
   setThinkingSeconds: (value: number) => void;
   setLastLatencySeconds: (value: number | null) => void;
   setAutoPlayAudioUrl: (value: string) => void;
+  llmTtsEnabled?: boolean;
   promptMode: "screening" | "companion";
   systemPromptOverride: string;
   stage?: number;
@@ -67,6 +68,7 @@ export function useAudioChat({
   setThinkingSeconds,
   setLastLatencySeconds,
   setAutoPlayAudioUrl,
+  llmTtsEnabled = true,
   promptMode,
   systemPromptOverride,
   stage,
@@ -123,6 +125,7 @@ export function useAudioChat({
         form.append("deviceLabel", "browser");
         form.append("promptMode", promptMode);
         form.append("systemPromptOverride", systemPromptOverride);
+        form.append("assistantMessageId", assistantMsgId);
         if (stage != null) {
           form.append("stage", String(stage));
         }
@@ -220,9 +223,12 @@ export function useAudioChat({
         );
 
         if (streamSucceeded) {
-          if (assistantText.trim()) {
+          if (llmTtsEnabled && assistantText.trim()) {
             void (async () => {
-              const audioUrl = await requestFullTts(assistantText, resolvedSessionId);
+              const audioUrl = await requestFullTts(assistantText, resolvedSessionId, {
+                cacheKey: assistantMsgId,
+                messageId: assistantMsgId,
+              });
               if (audioUrl) {
                 setMessages((prev) =>
                   prev.map((m) =>

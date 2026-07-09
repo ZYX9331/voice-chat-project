@@ -18,6 +18,7 @@ import {
   formatStageScore,
   getMocaStageDrawingUrl,
   getMocaStageEvaluation,
+  getMocaStageReferenceImageUrl,
   getMocaStageScore,
   getStageAnswer,
   getStageList,
@@ -119,6 +120,7 @@ type PatientWorklistGroup = {
 };
 
 type ReviewConfidenceTone = "low" | "medium" | "high";
+type OverviewPreviewKind = "audio" | "image";
 
 type OverviewFlagCard = {
   key: string;
@@ -129,6 +131,17 @@ type OverviewFlagCard = {
   confidenceLabel: string;
   stage?: number;
   audioUrl?: string;
+  previewKind?: OverviewPreviewKind;
+  previewLabel?: string;
+  responseImageUrl?: string;
+  referenceImageUrl?: string;
+  reviewItems?: string[];
+};
+
+type ReferencePreviewState = {
+  title: string;
+  subtitle: string;
+  imageUrl: string;
 };
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -311,8 +324,8 @@ function getStagePrimaryTranscript(row: StageReviewRow) {
 function getStagePrimaryAudioUrl(row: StageReviewRow) {
   const turnAudio = row.turns.find((turn) => turn.userAudioUrl)?.userAudioUrl;
   if (turnAudio) return turnAudio;
-  const uploadAudio = row.uploads.find((upload) => upload.publicUrl)?.publicUrl;
-  return uploadAudio || "";
+  const upload = row.uploads.find((item) => item.playbackUrl || item.publicUrl);
+  return upload?.playbackUrl || upload?.publicUrl || "";
 }
 
 function getStageReviewNote(row: StageReviewRow) {
@@ -324,6 +337,13 @@ function getStageReviewNote(row: StageReviewRow) {
   }
   if (row.evaluation?.summary) return row.evaluation.summary;
   return row.scoreLabel || "建议人工复核该条作答。";
+}
+
+function getStageReviewItems(row: StageReviewRow) {
+  const failedItems =
+    row.evaluation?.criteria.filter((item) => !item.passed).map((item) => item.label) || [];
+  if (failedItems.length > 0) return failedItems;
+  return row.evaluation?.criteria.map((item) => item.label) || [];
 }
 
 function getOverallInterpretation(score: number) {
@@ -528,6 +548,8 @@ export default function AdScreeningAdminPage({
   const [lastAutoSavedAt, setLastAutoSavedAt] = useState<Date | null>(null);
   const [statusMessage, setStatusMessage] = useState("系统正常");
   const [error, setError] = useState("");
+  const [expandedReferenceKey, setExpandedReferenceKey] = useState("");
+  const [referencePreview, setReferencePreview] = useState<ReferencePreviewState | null>(null);
   const stageSectionRefs = useRef<Record<number, HTMLElement | null>>({});
 
   const closeMenus = useCallback(() => {
@@ -832,6 +854,7 @@ export default function AdScreeningAdminPage({
       .filter((row) => row.failedCriteriaCount > 0 || row.scoreLabel.includes("未作答"))
       .map((row) => {
         const confidenceTone = getReviewPriorityTone(row);
+        const responseImageUrl = row.drawingUrl || undefined;
         return {
           key: `stage-card-${row.stage}`,
           title: `Stage ${row.stage} · ${toTitle(row.title, `Stage ${row.stage}`)}`,
@@ -841,21 +864,26 @@ export default function AdScreeningAdminPage({
           confidenceLabel: getReviewPriorityLabel(confidenceTone),
           stage: row.stage,
           audioUrl: getStagePrimaryAudioUrl(row),
+          previewKind: responseImageUrl ? ("image" as const) : ("audio" as const),
+          previewLabel: responseImageUrl ? "查看作答" : "播放原音",
+          responseImageUrl,
+          referenceImageUrl: getMocaStageReferenceImageUrl(detail, row.stage) || undefined,
+          reviewItems: getStageReviewItems(row),
         };
       });
     const reportCards = (finalReport?.flags || []).map((item, index) => ({
       key: `report-card-${index}`,
-      title: `AI Flag ${index + 1}`,
+      title: `AI 提示 ${index + 1}`,
       transcript:
         finalReport?.summary ||
         reportDraft.findings ||
-        "Auto-generated review reminder. Please cross-check with the original response.",
+        "系统已生成自动核查提示，请结合原始作答进行复核。",
       note: item,
       confidenceTone: "low" as const,
-      confidenceLabel: "Low confidence",
+      confidenceLabel: "低置信",
     }));
     return [...stageCards, ...reportCards].slice(0, 6);
-  }, [finalReport?.flags, finalReport?.summary, reportDraft.findings, stageRows]);
+  }, [detail, finalReport?.flags, finalReport?.summary, reportDraft.findings, stageRows]);
 
   const radarRows = useMemo(() => domainRows.slice(0, 7), [domainRows]);
   const radarPolygons = useMemo(
@@ -871,16 +899,16 @@ export default function AdScreeningAdminPage({
       .sort((left, right) => left.score / left.maxScore - right.score / right.maxScore)
       .slice(0, 2);
     const weakSummary = weakRows
-      .map((row) => `${getCompactLabel(row.label)} (${row.score}/${row.maxScore})`)
-      .join(", ");
+      .map((row) => `${getCompactLabel(row.label)} ${row.score}/${row.maxScore}`)
+      .join("、");
     const educationYears = String(metadataRecord?.educationYears || "").trim();
     const educationText = educationYears
-      ? `Education years: ${educationYears}. `
-      : "Education years unavailable. ";
+      ? `受教育年限 ${educationYears} 年。`
+      : "受教育年限缺失。";
     if (finalReport?.summary) {
-      return `${finalReport.summary} ${weakSummary ? `Weak domains: ${weakSummary}. ` : ""}${educationText}Current score ${reportTotalScore}/${reportMaxScore}, interpreted as ${reportInterpretation}.`;
+      return `${finalReport.summary}${weakSummary ? ` 薄弱分域：${weakSummary}。` : " "}${educationText}当前得分 ${reportTotalScore}/${reportMaxScore}，判定为${reportInterpretation}。`;
     }
-    return `${educationText}Current score ${reportTotalScore}/${reportMaxScore}, interpreted as ${reportInterpretation}. ${getOverallRiskSummary(reportTotalScore)}`;
+    return `${educationText}当前得分 ${reportTotalScore}/${reportMaxScore}，判定为${reportInterpretation}。${getOverallRiskSummary(reportTotalScore)}`;
   }, [
     domainRows,
     finalReport?.summary,
@@ -910,6 +938,11 @@ export default function AdScreeningAdminPage({
 
   useEffect(() => {
     setManualStageScores({});
+  }, [selectedSessionId]);
+
+  useEffect(() => {
+    setExpandedReferenceKey("");
+    setReferencePreview(null);
   }, [selectedSessionId]);
 
   useEffect(() => {
@@ -1187,17 +1220,37 @@ export default function AdScreeningAdminPage({
         block: "start",
       });
     }, 80);
-    setStatusMessage(`Jumped to stage ${stage} for manual review`);
+    setStatusMessage(`已跳转到阶段 ${stage}，可继续人工核查`);
   }, []);
 
   const openStageAudio = useCallback((audioUrl?: string) => {
     if (!audioUrl) {
-      setStatusMessage("No original recording is available for this item.");
+      setStatusMessage("当前条目暂无可播放的原始录音");
       return;
     }
     window.open(resolveAudioUrl(audioUrl), "_blank", "noopener,noreferrer");
-    setStatusMessage("Opened the original recording");
+    setStatusMessage("已打开原始录音");
   }, []);
+
+  const openReferenceImageLightbox = useCallback(
+    (title: string, subtitle: string, imageUrl?: string) => {
+      if (!imageUrl) return;
+      setReferencePreview({ title, subtitle, imageUrl });
+      setStatusMessage(`已打开${subtitle}预览`);
+    },
+    []
+  );
+
+  const openStageReference = useCallback(
+    (flag: OverviewFlagCard) => {
+      if (flag.previewKind !== "image") {
+        openStageAudio(flag.audioUrl);
+        return;
+      }
+      setExpandedReferenceKey((current) => (current === flag.key ? "" : flag.key));
+    },
+    [openStageAudio]
+  );
 
   void openStageReview;
   void openStageAudio;
@@ -1907,13 +1960,19 @@ export default function AdScreeningAdminPage({
                             <div className="review-admin-proto-flag-transcript">{flag.transcript}</div>
                             <div className="review-admin-proto-flag-note">{flag.note}</div>
                             <div className="review-admin-proto-flag-actions">
-                              <button
-                                type="button"
-                                className="play"
-                                onClick={() => openStageAudio(flag.audioUrl)}
-                              >
-                                ▶ 播放原音
-                              </button>
+                              {flag.previewLabel ? (
+                                <button
+                                  type="button"
+                                  className="play"
+                                  onClick={() => openStageReference(flag)}
+                                >
+                                  {flag.previewKind === "image"
+                                    ? expandedReferenceKey === flag.key
+                                      ? "收起作答"
+                                      : flag.previewLabel
+                                    : flag.previewLabel}
+                                </button>
+                              ) : null}
                               <button
                                 type="button"
                                 className="override"
@@ -1926,6 +1985,54 @@ export default function AdScreeningAdminPage({
                                 ✎ 人工修改分数
                               </button>
                             </div>
+                            {expandedReferenceKey === flag.key && flag.previewKind === "image" ? (
+                              <div className="review-admin-proto-flag-preview">
+                                <div className="review-admin-proto-preview-grid">
+                                  {flag.responseImageUrl ? (
+                                    <button
+                                      type="button"
+                                      className="review-admin-proto-preview-card primary"
+                                      onClick={() =>
+                                        openReferenceImageLightbox(
+                                          flag.title,
+                                          "患者作答",
+                                          flag.responseImageUrl
+                                        )
+                                      }
+                                    >
+                                      <span>患者作答</span>
+                                      <img src={flag.responseImageUrl} alt={`${flag.title} 患者作答`} />
+                                    </button>
+                                  ) : null}
+                                  {flag.referenceImageUrl ? (
+                                    <button
+                                      type="button"
+                                      className="review-admin-proto-preview-card secondary"
+                                      onClick={() =>
+                                        openReferenceImageLightbox(
+                                          flag.title,
+                                          "参考原题图",
+                                          flag.referenceImageUrl
+                                        )
+                                      }
+                                    >
+                                      <span>参考原题图</span>
+                                      <img src={flag.referenceImageUrl} alt={`${flag.title} 参考原题图`} />
+                                    </button>
+                                  ) : null}
+                                </div>
+                                {flag.reviewItems?.length ? (
+                                  <section className="review-admin-reference-panel">
+                                    <h4>存疑项</h4>
+                                    <ul className="review-admin-reference-list">
+                                      {flag.reviewItems.map((item) => (
+                                        <li key={item}>{item}</li>
+                                      ))}
+                                    </ul>
+                                  </section>
+                                ) : null}
+                              </div>
+                            ) : null}
                           </div>
                         ))}
                         {overviewFlagCards.length === 0 ? (
@@ -2117,8 +2224,11 @@ export default function AdScreeningAdminPage({
                             <div className="review-admin-upload-list">
                               {row.uploads.map((upload, index) => (
                                 <div className="review-admin-upload-item" key={upload.id || `${row.stage}-${index}`}>
-                                  {upload.publicUrl ? (
-                                    <audio controls src={resolveAudioUrl(upload.publicUrl)} />
+                                  {upload.playbackUrl || upload.publicUrl ? (
+                                    <audio
+                                      controls
+                                      src={resolveAudioUrl(upload.playbackUrl || upload.publicUrl)}
+                                    />
                                   ) : null}
                                   <p>{upload.transcript || "暂无转写"}</p>
                                 </div>
@@ -2646,6 +2756,33 @@ export default function AdScreeningAdminPage({
         <span>|</span>
         <span>待复核 {reviewFlags.length} 项</span>
       </footer>
+      {referencePreview ? (
+        <div className="review-admin-modal-backdrop" onClick={() => setReferencePreview(null)}>
+          <div
+            className="review-admin-modal review-admin-reference-modal"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="review-admin-modal-head">
+              <div>
+                <h3>{referencePreview.title}</h3>
+                <p>{referencePreview.subtitle}</p>
+              </div>
+              <button type="button" onClick={() => setReferencePreview(null)}>
+                关闭
+              </button>
+            </div>
+            <div className="review-admin-modal-body review-admin-reference-body">
+              <div className="review-admin-reference-image-wrap">
+                <img
+                  className="review-admin-reference-image"
+                  src={referencePreview.imageUrl}
+                  alt={referencePreview.title}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {historyCompareOpen ? (
         <div
           className="review-admin-modal-backdrop"

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useRecorder } from "@features/chat/hooks/useRecorder";
 import { useTtsPlayback } from "@features/chat/hooks/useTtsPlayback";
@@ -26,6 +25,7 @@ import { isDesktopViewportLocked } from "@shared/desktopViewport";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import { getErrorMessage } from "@shared/errorUtils";
 import { DEFAULT_SCREENING_PROMPT, DEFAULT_COMPANION_PROMPT, PROMPT_SCREENING_KEY, PROMPT_COMPANION_KEY } from "@shared/prompts";
+import { COMPANION_LLM_TTS_ENABLED_KEY } from "@shared/storageKeys";
 import Sidebar from "@features/chat/components/Sidebar";
 import Topbar from "@features/chat/components/Topbar";
 import ChatMessageList from "@features/chat/components/ChatMessageList";
@@ -77,10 +77,15 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
   const defaultPromptMode: "screening" | "companion" = "companion";
   const [promptEditorOpen, setPromptEditorOpen] = useState(false);
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [isExportingResearchMaterials, setIsExportingResearchMaterials] =
     useState(false);
   const [sessionPackageBusy, setSessionPackageBusy] = useState(false);
   const [initiativeEnabled, setInitiativeEnabled] = useState(true);
+  const [llmTtsEnabled, setLlmTtsEnabled] = useState(() => {
+    if (typeof window === "undefined") return true;
+    return localStorage.getItem(COMPANION_LLM_TTS_ENABLED_KEY) !== "false";
+  });
   const [historyCollapsed, setHistoryCollapsed] = useState(() => {
     if (typeof window === "undefined") return false;
     if (isDesktopViewportLocked()) return false;
@@ -170,6 +175,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setLastLatencySeconds,
     isUploading,
     isHydratingSession,
+    llmTtsEnabled,
     promptMode: normalizePromptMode(currentSessionPromptMode, defaultPromptMode),
     systemPromptOverride:
       normalizePromptMode(currentSessionPromptMode, defaultPromptMode) === "companion"
@@ -195,6 +201,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setThinkingSeconds,
     setLastLatencySeconds,
     setAutoPlayAudioUrl,
+    llmTtsEnabled,
     promptMode: normalizePromptMode(currentSessionPromptMode, defaultPromptMode),
     systemPromptOverride:
       normalizePromptMode(currentSessionPromptMode, defaultPromptMode) === "companion"
@@ -303,6 +310,18 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setCurrentSessionInitiativeMuted,
     setCurrentSessionUnansweredCount,
   ]);
+
+  const toggleLlmTts = useCallback(() => {
+    setLlmTtsEnabled((current) => {
+      const next = !current;
+      localStorage.setItem(COMPANION_LLM_TTS_ENABLED_KEY, String(next));
+      if (!next) {
+        resetTtsPlayback();
+        setAutoPlayAudioUrl("");
+      }
+      return next;
+    });
+  }, [resetTtsPlayback, setAutoPlayAudioUrl]);
 
   const handleExportResearchMaterials = useCallback(async () => {
     if (isExportingResearchMaterials) return;
@@ -552,9 +571,6 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     !isUploading && !isHydratingSession && textInput.trim().length > 0;
   const showRecordingPopover =
     status === "requesting_permission" || status === "recording";
-  const historyToggleLabel = historyCollapsed
-    ? "\u5c55\u5f00\u5386\u53f2\u8bb0\u5f55"
-    : "\u6536\u8d77\u5386\u53f2\u8bb0\u5f55";
   const companionStartGreeting = useMemo(() => getCompanionStartGreeting(), []);
 
   return (
@@ -563,20 +579,6 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
         historyCollapsed ? "companion-history-collapsed" : ""
       }`}
     >
-      <button
-        type="button"
-        className="history-toggle-btn"
-        onClick={() => setHistoryCollapsed((value) => !value)}
-        aria-label={historyToggleLabel}
-        title={historyToggleLabel}
-        aria-expanded={!historyCollapsed}
-      >
-        {historyCollapsed ? (
-          <PanelLeftOpen size={18} strokeWidth={2.1} />
-        ) : (
-          <PanelLeftClose size={18} strokeWidth={2.1} />
-        )}
-      </button>
       <input
         ref={importPackageInputRef}
         type="file"
@@ -592,6 +594,9 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
         sessionsLoading={sessionsLoading}
         currentSessionId={currentSessionId}
         isUploading={isUploading}
+        collapsed={historyCollapsed}
+        onToggleCollapse={() => setHistoryCollapsed((value) => !value)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onNewChat={handleNewChat}
         onOpenSession={openSession}
         onDeleteSession={handleDeleteSession}
@@ -629,16 +634,28 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
           onExportSessionPackage={currentSessionId ? handleExportSessionPackage : undefined}
           onImportSessionPackage={handleImportPackageClick}
           sessionPackageBusy={sessionPackageBusy}
+          llmTtsEnabled={llmTtsEnabled}
+          onToggleLlmTts={toggleLlmTts}
           showFullscreenToggle={coarsePointer && isFullscreenSupported}
           isFullscreen={isFullscreen}
           onToggleFullscreen={() => {
             void toggleFullscreen();
           }}
+          settingsOpen={settingsOpen}
+          onSettingsOpenChange={setSettingsOpen}
         />
 
         <ChatMessageList
           messages={messages}
+          currentSessionId={currentSessionId}
           autoPlayAudioUrl={autoPlayAudioUrl}
+          onMessageAudioUrl={(messageId, audioUrl) => {
+            setMessages((prev) =>
+              prev.map((message) =>
+                message.id === messageId ? { ...message, audioUrl } : message
+              )
+            );
+          }}
           onAutoPlayHandled={() => setAutoPlayAudioUrl("")}
           endRef={endRef}
           scrollContainerRef={chatScrollRef}

@@ -1,16 +1,24 @@
 ﻿import re
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import FileResponse
 
 from app.core.config import TTS_SEGMENTS_DIR
 from app.core.models import TtsFullRequest
+from app.features.auth.service import get_user_from_authorization
+from app.features.sessions.service import update_message_audio_url
 from app.features.tts.service import synthesize_tts_full_text_cached
 
 
-def get_router():
+def get_router(store_lock=None):
     router = APIRouter()
+
+    def require_user(authorization: str | None):
+        user = get_user_from_authorization(authorization)
+        if not user:
+            raise HTTPException(status_code=401, detail="invalid token")
+        return user
 
     @router.get("/tts/{filename}")
     def get_tts_segment(filename: str):
@@ -40,18 +48,44 @@ def get_router():
         )
 
     @router.post("/tts/full")
-    async def tts_full(payload: TtsFullRequest):
+    async def tts_full(
+        payload: TtsFullRequest,
+        authorization: str | None = Header(default=None),
+    ):
         text = (payload.text or "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="text is required")
 
         try:
+            user = None
+            if payload.sessionId and payload.messageId:
+                user = require_user(authorization)
             audio_url = await synthesize_tts_full_text_cached(
                 text=text,
                 session_id=payload.sessionId,
                 cache_key=payload.cacheKey,
             )
+            if user and payload.sessionId and payload.messageId:
+                if store_lock is None:
+                    session = update_message_audio_url(
+                        payload.sessionId,
+                        user.get("id"),
+                        payload.messageId,
+                        audio_url,
+                    )
+                else:
+                    async with store_lock:
+                        session = update_message_audio_url(
+                            payload.sessionId,
+                            user.get("id"),
+                            payload.messageId,
+                            audio_url,
+                        )
+                if not session:
+                    raise HTTPException(status_code=404, detail="message not found")
             return {"audioUrl": audio_url}
+        except HTTPException:
+            raise
         except RuntimeError as e:
             raise HTTPException(status_code=500, detail=str(e))
         except Exception as e:

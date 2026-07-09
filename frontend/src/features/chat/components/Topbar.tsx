@@ -1,5 +1,5 @@
-import { Settings } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Ellipsis, LogOut } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type TopbarProps = {
   className?: string;
@@ -24,10 +24,14 @@ type TopbarProps = {
   onExportSessionPackage?: () => void;
   onImportSessionPackage?: () => void;
   sessionPackageBusy?: boolean;
+  llmTtsEnabled?: boolean;
+  onToggleLlmTts?: () => void;
   onOpenAdScreeningAdmin?: () => void;
   onToggleFullscreen?: () => void;
   showFullscreenToggle?: boolean;
   isFullscreen?: boolean;
+  settingsOpen?: boolean;
+  onSettingsOpenChange?: (open: boolean) => void;
 };
 
 export default function Topbar({
@@ -53,15 +57,34 @@ export default function Topbar({
   onExportSessionPackage,
   onImportSessionPackage,
   sessionPackageBusy,
+  llmTtsEnabled,
+  onToggleLlmTts,
   onOpenAdScreeningAdmin,
   onToggleFullscreen,
   showFullscreenToggle,
   isFullscreen,
+  settingsOpen: settingsOpenProp,
+  onSettingsOpenChange,
 }: TopbarProps) {
   void currentSessionId;
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [internalSettingsOpen, setInternalSettingsOpen] = useState(false);
+  const isSettingsControlled =
+    typeof settingsOpenProp === "boolean" && onSettingsOpenChange !== undefined;
+  const settingsOpen = isSettingsControlled
+    ? settingsOpenProp
+    : internalSettingsOpen;
+  const setSettingsOpen = useCallback(
+    (next: boolean) => {
+      if (isSettingsControlled) {
+        onSettingsOpenChange?.(next);
+      } else {
+        setInternalSettingsOpen(next);
+      }
+    },
+    [isSettingsControlled, onSettingsOpenChange]
+  );
   const settingsRef = useRef<HTMLDivElement | null>(null);
-  const canSwitchMode = Boolean(promptMode);
+  const canSwitchMode = Boolean(promptMode && onPromptModeChange);
   const hasSettingsActions = Boolean(
     onOpenPromptEditor ||
       onOpenAdminDrawer ||
@@ -71,7 +94,9 @@ export default function Topbar({
       onExportResearchMaterials ||
       onExportSessionPackage ||
       onImportSessionPackage ||
-      showFullscreenToggle
+      onToggleLlmTts ||
+      showFullscreenToggle ||
+      onLogout
   );
 
   useEffect(() => {
@@ -97,7 +122,7 @@ export default function Topbar({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [settingsOpen]);
+  }, [settingsOpen, setSettingsOpen]);
 
   function closeSettings() {
     setSettingsOpen(false);
@@ -141,6 +166,10 @@ export default function Topbar({
           </button>
         ) : null}
 
+        {currentUsername ? (
+          <span className="user-chip">用户：{currentUsername}</span>
+        ) : null}
+
         {hasSettingsActions ? (
           <div
             className={`settings-menu ${settingsOpen ? "open" : ""}`}
@@ -149,15 +178,15 @@ export default function Topbar({
             <button
               className="prompt-btn settings-trigger"
               type="button"
-              aria-label="设置"
+              aria-label="更多"
               aria-haspopup="menu"
               aria-expanded={settingsOpen}
-              title="设置"
-              onClick={() => setSettingsOpen((open) => !open)}
+              title="更多"
+              onClick={() => setSettingsOpen(!settingsOpen)}
             >
-              <Settings size={17} strokeWidth={2.2} aria-hidden="true" />
+              <Ellipsis size={17} strokeWidth={2.2} aria-hidden="true" />
             </button>
-            <div className="settings-popover" role="menu" aria-label="设置菜单">
+            <div className="settings-popover" role="menu" aria-label="更多菜单">
               {onOpenPromptEditor ? (
                 <button
                   type="button"
@@ -167,8 +196,75 @@ export default function Topbar({
                   }}
                   role="menuitem"
                 >
-                  提示词
+                  提示词设置
                 </button>
+              ) : null}
+              {showInitiativeToggle ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleInitiative?.();
+                    closeSettings();
+                  }}
+                  role="menuitem"
+                >
+                  主动陪聊：{initiativeEnabled ? "已开启" : "已关闭"}
+                </button>
+              ) : null}
+              {showRestoreInitiative ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRestoreInitiative?.();
+                    closeSettings();
+                  }}
+                  role="menuitem"
+                >
+                  恢复主动陪聊
+                </button>
+              ) : null}
+              {onToggleLlmTts ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleLlmTts();
+                  }}
+                  role="menuitem"
+                >
+                  LLM 回复语音：{llmTtsEnabled ? "开启" : "关闭"}
+                </button>
+              ) : null}
+              {onExportSessionPackage || onImportSessionPackage ? (
+                <div className="settings-separator" />
+              ) : null}
+              {onExportSessionPackage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExportSessionPackage();
+                    closeSettings();
+                  }}
+                  disabled={sessionPackageBusy}
+                  role="menuitem"
+                >
+                  {sessionPackageBusy ? "导出中..." : "导出本次聊天"}
+                </button>
+              ) : null}
+              {onImportSessionPackage ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onImportSessionPackage();
+                    closeSettings();
+                  }}
+                  disabled={sessionPackageBusy}
+                  role="menuitem"
+                >
+                  导入聊天记录
+                </button>
+              ) : null}
+              {onOpenAdminDrawer || onOpenAdScreeningAdmin || onExportResearchMaterials ? (
+                <div className="settings-separator" />
               ) : null}
               {onOpenAdminDrawer ? (
                 <button
@@ -194,30 +290,6 @@ export default function Topbar({
                   筛查后台
                 </button>
               ) : null}
-              {showInitiativeToggle ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleInitiative?.();
-                    closeSettings();
-                  }}
-                  role="menuitem"
-                >
-                  主动陪聊：{initiativeEnabled ? "开" : "关"}
-                </button>
-              ) : null}
-              {showRestoreInitiative ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRestoreInitiative?.();
-                    closeSettings();
-                  }}
-                  role="menuitem"
-                >
-                  恢复主动陪聊
-                </button>
-              ) : null}
               {onExportResearchMaterials ? (
                 <button
                   type="button"
@@ -229,32 +301,6 @@ export default function Topbar({
                   disabled={exportResearchMaterialsLoading}
                 >
                   {exportResearchMaterialsLoading ? "导出中..." : "导出伴聊材料包"}
-                </button>
-              ) : null}
-              {onExportSessionPackage ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onExportSessionPackage();
-                    closeSettings();
-                  }}
-                  disabled={sessionPackageBusy}
-                  role="menuitem"
-                >
-                  {sessionPackageBusy ? "处理中..." : "导出本次聊天"}
-                </button>
-              ) : null}
-              {onImportSessionPackage ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onImportSessionPackage();
-                    closeSettings();
-                  }}
-                  disabled={sessionPackageBusy}
-                  role="menuitem"
-                >
-                  导入聊天包
                 </button>
               ) : null}
               {showFullscreenToggle ? (
@@ -269,19 +315,32 @@ export default function Topbar({
                   {isFullscreen ? "退出全屏" : "进入全屏"}
                 </button>
               ) : null}
+              {onLogout ? (
+                <>
+                  <div className="settings-separator" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onLogout();
+                      closeSettings();
+                    }}
+                    role="menuitem"
+                    className="logout-menu-item"
+                  >
+                    <LogOut size={14} strokeWidth={2} />
+                    <span>退出登录</span>
+                  </button>
+                </>
+              ) : null}
             </div>
           </div>
         ) : null}
 
-        {currentUsername ? (
-          <span className="user-chip">用户：{currentUsername}</span>
-        ) : null}
-        {onLogout ? (
+        {canSwitchMode && onLogout ? (
           <button className="logout-btn" onClick={onLogout}>
             退出
           </button>
         ) : null}
-        <div className="topbar-badge">语音 + 文字</div>
       </div>
     </header>
   );

@@ -103,6 +103,7 @@ def get_router(store_lock):
         assistant_meta: dict | None = None,
         prompt_mode: str | None = None,
         system_prompt_snapshot: str | None = None,
+        assistant_message_id: str | None = None,
     ) -> dict | None:
         async with store_lock:
             return append_chat_turn_service(
@@ -113,6 +114,7 @@ def get_router(store_lock):
                 assistant_meta=assistant_meta,
                 prompt_mode=prompt_mode,
                 system_prompt_snapshot=system_prompt_snapshot,
+                assistant_message_id=assistant_message_id,
             )
 
     async def get_model_history(session_id: str, user_id: str) -> list[dict[str, str]]:
@@ -235,6 +237,7 @@ def get_router(store_lock):
         deviceLabel: str | None = Form(default=None),
         promptMode: str | None = Form(default=None),
         systemPromptOverride: str | None = Form(default=None),
+        assistantMessageId: str | None = Form(default=None),
         authorization: str | None = Header(default=None),
     ):
         user = require_user(authorization)
@@ -303,6 +306,7 @@ def get_router(store_lock):
                     assistant_meta,
                     prompt_mode=prompt_mode,
                     system_prompt_snapshot=system_prompt,
+                    assistant_message_id=assistantMessageId,
                 ),
                 user_message=user_message,
                 system_prompt=system_prompt,
@@ -389,6 +393,7 @@ def get_router(store_lock):
         deviceLabel: str | None = Form(default=None),
         promptMode: str | None = Form(default=None),
         systemPromptOverride: str | None = Form(default=None),
+        assistantMessageId: str | None = Form(default=None),
         authorization: str | None = Header(default=None),
     ):
         user = require_user(authorization)
@@ -499,6 +504,7 @@ def get_router(store_lock):
                     assistant_meta=build_structured_reply_meta(structured_reply),
                     prompt_mode=prompt_mode,
                     system_prompt_snapshot=system_prompt,
+                    assistant_message_id=assistantMessageId,
                 )
                 if not session:
                     raise HTTPException(status_code=404, detail="session not found")

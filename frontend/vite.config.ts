@@ -26,7 +26,6 @@ export default defineConfig({
       "/health": { target: "http://127.0.0.1:8001", ws: true },
       "/audio-registry": { target: "http://127.0.0.1:8001", ws: true },
       "/tts": { target: "http://127.0.0.1:8001", ws: true },
-      "/companion": { target: "http://127.0.0.1:8001", ws: true },
       "/research": { target: "http://127.0.0.1:8001", ws: true },
     },
   },

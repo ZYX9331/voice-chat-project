@@ -1,4 +1,4 @@
-﻿:root {
+﻿﻿﻿﻿﻿:root {
   --bg-app: #f7f7f8;
   --bg-sidebar: #171717;
   --bg-sidebar-hover: #2a2a2a;
@@ -1434,6 +1434,7 @@ button {
   overflow-y: scroll;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  background: #f7f5ef;
 }
 
 .ad-test-main::-webkit-scrollbar {
@@ -2066,9 +2067,8 @@ button {
 
 .ad-test-start-wrap {
   flex: 1 0 auto;
-  width: min(100%, 1240px);
+  width: 100%;
   min-height: calc(var(--app-height) - 70px);
-  margin-inline: auto;
   display: grid;
   place-items: center;
   padding: clamp(28px, 5vw, 64px) 24px;
@@ -4051,7 +4051,7 @@ button {
 }
 
 .companion-shell.companion-history-collapsed {
-  grid-template-columns: 0 minmax(0, 1fr);
+  grid-template-columns: 64px minmax(0, 1fr);
 }
 
 .companion-shell > .sidebar {
@@ -4077,49 +4077,21 @@ button {
     visibility 0ms linear 260ms;
 }
 
-.history-toggle-btn {
-  position: absolute;
-  top: 14px;
-  left: 14px;
-  z-index: 30;
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid rgba(23, 24, 28, 0.12);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.78);
-  color: #4b5563;
-  box-shadow: 0 8px 24px rgba(23, 24, 28, 0.08);
-  backdrop-filter: blur(12px);
-  cursor: pointer;
+.companion-shell.companion-history-collapsed > .sidebar.sidebar-collapsed {
+  width: 64px;
+  min-width: 64px;
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateX(0);
+  visibility: visible;
   transition:
-    background 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease,
-    transform 160ms ease,
-    left 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-.history-toggle-btn:hover {
-  background: rgba(255, 255, 255, 0.95);
-  border-color: rgba(23, 24, 28, 0.2);
-  color: #17181c;
-  transform: translateY(-1px);
-}
-
-.history-toggle-btn:focus-visible {
-  outline: 3px solid rgba(37, 99, 235, 0.22);
-  outline-offset: 2px;
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease,
+    visibility 0ms linear 0ms;
 }
 
 .companion-shell:not(.companion-history-collapsed) .sidebar-top {
   padding-top: 56px;
-}
-
-.companion-shell.companion-history-collapsed .history-toggle-btn {
-  left: 18px;
 }
 
 .companion-shell > .companion-main {
@@ -4170,6 +4142,15 @@ button {
     visibility: hidden;
   }
 
+  .companion-shell.companion-history-collapsed > .sidebar.sidebar-collapsed {
+    width: 64px;
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0);
+    visibility: visible;
+    box-shadow: none;
+  }
+
   .companion-shell > .companion-main {
     grid-column: 1 / -1;
     width: min(100%, 980px);
@@ -4190,15 +4171,6 @@ button {
 }
 
 @media (max-width: 640px) {
-  .history-toggle-btn {
-    top: 10px;
-    left: 10px;
-  }
-
-  .companion-shell .topbar {
-    padding-left: 56px;
-  }
-
   .companion-shell .message-list,
   .companion-shell .empty-state,
   .companion-shell .status-bar,
@@ -4210,6 +4182,137 @@ button {
   .companion-shell .composer-wrap {
     padding-inline: 12px;
   }
+}
+
+/* Collapsed companion sidebar: icon rail. */
+.sidebar-collapsed {
+  width: 64px;
+  overflow: hidden;
+}
+
+.sidebar-rail {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0 16px;
+  gap: 14px;
+}
+
+.rail-header {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+}
+
+.rail-logo,
+.rail-toggle {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: var(--companion-ink);
+  cursor: pointer;
+  transition: opacity 160ms ease, background 160ms ease;
+}
+
+.rail-logo {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.rail-logo img {
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.rail-toggle {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-rail:hover .rail-logo {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sidebar-rail:hover .rail-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.rail-toggle:hover,
+.rail-logo:hover {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.rail-actions,
+.rail-actions-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.rail-actions-bottom {
+  flex-shrink: 0;
+}
+
+.rail-btn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--companion-ink);
+  cursor: pointer;
+  transition: 0.18s ease;
+}
+
+.rail-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.rail-btn.active {
+  background: var(--companion-panel);
+  box-shadow: inset 0 0 0 1px var(--companion-line);
+}
+
+.rail-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.rail-expand-zone {
+  flex: 1;
+  width: 100%;
+  min-height: 120px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: var(--companion-ink);
+  cursor: ew-resize;
+  opacity: 1;
+}
+
+.rail-expand-zone:hover {
+  background: rgba(255, 255, 255, 0.06);
 }
 
 /* Approved companion palette: warm off-white base, sage accents, ink actions,
@@ -4324,20 +4427,6 @@ button {
 .companion-shell .composer-action.voice {
   background: #edeae2;
   border-color: var(--companion-line);
-}
-
-.history-toggle-btn {
-  background: rgba(255, 253, 248, 0.82);
-  color: var(--companion-muted);
-}
-
-.history-toggle-btn:hover {
-  border-color: rgba(63, 125, 107, 0.28);
-  color: var(--companion-ink);
-}
-
-.history-toggle-btn:focus-visible {
-  outline-color: rgba(140, 122, 169, 0.28);
 }
 
 .companion-shell .companion-empty-state {
@@ -4517,13 +4606,6 @@ button {
   width: 36px;
   height: 36px;
   border-radius: 10px;
-}
-
-.history-toggle-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  box-shadow: 0 6px 18px rgba(21, 24, 26, 0.09);
 }
 
 @media (max-width: 640px) {
@@ -4735,4 +4817,259 @@ button {
 
 .desktop-viewport-lock .ad-admin-layout {
   grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+}
+
+/* Companion ChatGPT-like shell: keep this final so older companion overrides
+   cannot reintroduce grid columns or fixed main widths. */
+.app-shell.companion-shell {
+  --companion-history-width: 280px;
+  --companion-rail-width: 64px;
+  display: flex;
+  width: 100vw;
+  height: var(--app-height);
+  min-height: var(--app-height);
+  overflow: hidden;
+  grid-template-columns: none;
+  background: var(--companion-canvas);
+  transition: none;
+}
+
+.app-shell.companion-shell.companion-history-collapsed {
+  grid-template-columns: none;
+}
+
+.companion-shell > .sidebar {
+  position: relative;
+  inset: auto;
+  z-index: 2;
+  flex: 0 0 var(--companion-history-width);
+  width: var(--companion-history-width);
+  min-width: var(--companion-history-width);
+  max-width: var(--companion-history-width);
+  height: 100%;
+  display: flex;
+  overflow: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  visibility: visible;
+  box-shadow: none;
+  will-change: auto;
+  transition: width 180ms ease, flex-basis 180ms ease;
+}
+
+.companion-shell .sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -9px;
+  bottom: 0;
+  z-index: 20;
+  width: 18px;
+  background: transparent;
+  cursor: ew-resize;
+  pointer-events: auto;
+}
+
+.companion-shell.companion-history-collapsed > .sidebar,
+.companion-shell.companion-history-collapsed > .sidebar.sidebar-collapsed {
+  flex-basis: var(--companion-rail-width);
+  width: var(--companion-rail-width);
+  min-width: var(--companion-rail-width);
+  max-width: var(--companion-rail-width);
+  overflow: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  visibility: visible;
+}
+
+.companion-shell > .companion-main,
+.desktop-viewport-lock .companion-shell > .companion-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  justify-self: auto;
+  grid-column: auto;
+  transition: none;
+}
+
+.companion-shell.companion-history-collapsed > .companion-main {
+  width: auto;
+  max-width: none;
+  justify-self: auto;
+}
+
+.companion-shell .sidebar-top {
+  padding: 16px 14px 12px;
+}
+
+.companion-shell:not(.companion-history-collapsed) .sidebar-top {
+  padding-top: 16px;
+}
+
+.companion-shell .brand-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.companion-shell .brand-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.companion-shell .brand-mark,
+.companion-shell .rail-logo,
+.companion-shell .companion-empty-logo {
+  background: #fff;
+}
+
+.companion-shell .brand-mark,
+.companion-shell .rail-logo {
+  border: 1px solid rgba(31, 31, 28, 0.08);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset;
+}
+
+.companion-shell .brand-mark img,
+.companion-shell .rail-logo img,
+.companion-shell .companion-empty-logo img {
+  background: #fff;
+}
+
+.companion-shell .history-collapse-btn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border: 1px solid rgba(31, 31, 28, 0.1);
+  border-radius: 9px;
+  background: rgba(255, 253, 248, 0.82);
+  color: var(--companion-muted);
+  cursor: pointer;
+}
+
+.companion-shell .history-collapse-btn:hover {
+  border-color: rgba(63, 125, 107, 0.28);
+  color: var(--companion-ink);
+}
+
+.companion-shell .session-list-collapse-zone {
+  cursor: ew-resize;
+}
+
+.companion-shell .session-list-collapse-zone .session-item {
+  cursor: pointer;
+}
+
+.companion-shell .session-list-collapse-zone .sidebar-empty {
+  cursor: default;
+}
+
+.companion-shell .rail-expand-zone {
+  cursor: ew-resize;
+}
+
+.companion-shell.companion-history-collapsed .sidebar-rail {
+  cursor: ew-resize;
+}
+
+.companion-shell.companion-history-collapsed .rail-btn,
+.companion-shell.companion-history-collapsed .rail-logo,
+.companion-shell.companion-history-collapsed .rail-toggle {
+  cursor: pointer;
+}
+
+.companion-shell .sidebar-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 12px 14px 14px;
+}
+
+.companion-shell .footer-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  min-width: 0;
+  border: 1px solid rgba(31, 31, 28, 0.08);
+  border-radius: 9px;
+  background: rgba(255, 253, 248, 0.68);
+  color: var(--companion-muted);
+  cursor: pointer;
+}
+
+.companion-shell .topbar {
+  min-height: 60px;
+  height: 60px;
+  padding: 0 20px;
+  align-items: center;
+}
+
+.companion-shell.companion-history-collapsed .topbar,
+.desktop-viewport-lock .companion-shell .topbar {
+  padding-left: 20px;
+}
+
+.companion-shell .topbar-title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.companion-shell .chat-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.companion-shell .message-list,
+.companion-shell .empty-state,
+.companion-shell .status-bar,
+.companion-shell .tts-player-card,
+.companion-shell .composer,
+.companion-shell.companion-history-collapsed .message-list,
+.companion-shell.companion-history-collapsed .empty-state,
+.companion-shell.companion-history-collapsed .status-bar,
+.companion-shell.companion-history-collapsed .tts-player-card,
+.companion-shell.companion-history-collapsed .composer,
+.desktop-viewport-lock .companion-shell .message-list,
+.desktop-viewport-lock .companion-shell .empty-state,
+.desktop-viewport-lock .companion-shell .status-bar,
+.desktop-viewport-lock .companion-shell .tts-player-card,
+.desktop-viewport-lock .companion-shell .composer {
+  width: min(100%, 820px);
+  max-width: calc(100% - 40px);
+  margin-inline: auto;
+}
+
+@media (max-width: 640px) {
+  .app-shell.companion-shell {
+    --companion-history-width: min(280px, 82vw);
+  }
+
+  .companion-shell .topbar {
+    padding-inline: 14px;
+  }
+
+  .companion-shell.companion-history-collapsed .topbar {
+    padding-left: 14px;
+  }
+
+  .companion-shell .message-list,
+  .companion-shell .empty-state,
+  .companion-shell .status-bar,
+  .companion-shell .tts-player-card,
+  .companion-shell .composer {
+    max-width: calc(100% - 24px);
+  }
 }

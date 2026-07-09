@@ -72,7 +72,7 @@ app.include_router(get_companion_router(STORE_LOCK))
 # research: 研究数据与资产管理
 app.include_router(get_research_router())
 # tts: 文本转语音接口
-app.include_router(get_tts_router())
+app.include_router(get_tts_router(STORE_LOCK))
 # chat: 聊天接口（需要锁以写入会话）
 app.include_router(get_chat_router(STORE_LOCK))
 # audio: 音频上传、转码与持久化（需要锁）

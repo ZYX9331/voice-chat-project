@@ -1,13 +1,16 @@
 import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import type { ChatMsg } from "@features/chat/types/chat";
+import { requestFullTts } from "@features/chat/api/chatApi";
 import { resolveAudioUrl } from "@features/chat/utils/chatUtils";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 
 type ChatMessageListProps = {
   messages: ChatMsg[];
+  currentSessionId?: string;
   autoPlayAudioUrl: string;
+  onMessageAudioUrl?: (messageId: string, audioUrl: string) => void;
   onAutoPlayHandled: () => void;
   endRef: RefObject<HTMLDivElement | null>;
   scrollContainerRef?: RefObject<HTMLElement | null>;
@@ -21,7 +24,9 @@ type ChatMessageListProps = {
 
 export default function ChatMessageList({
   messages,
+  currentSessionId,
   autoPlayAudioUrl,
+  onMessageAudioUrl,
   onAutoPlayHandled,
   endRef,
   scrollContainerRef,
@@ -44,7 +49,7 @@ export default function ChatMessageList({
     "“请用一句话介绍你自己。”",
   ];
 
-  async function replayAudio(audioSrc?: string, text?: string) {
+  async function replayAudio(message: ChatMsg, audioSrc?: string) {
     if (audioSrc) {
       playExclusiveAudioUrl(audioSrc, {
         unlockAudio,
@@ -53,18 +58,26 @@ export default function ChatMessageList({
       });
       return;
     }
-    await unlockAudio();
-    const spoken = (text || "").trim();
-    if (!spoken || typeof window === "undefined" || !("speechSynthesis" in window)) {
+    const spoken = (message.text || "").trim();
+    if (!spoken) {
       return;
     }
+
+    await unlockAudio();
     try {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(spoken);
-      utterance.lang = "zh-CN";
-      window.speechSynthesis.speak(utterance);
+      const generatedAudioUrl = await requestFullTts(spoken, currentSessionId, {
+        cacheKey: message.id,
+        messageId: currentSessionId ? message.id : undefined,
+      });
+      if (!generatedAudioUrl) return;
+      onMessageAudioUrl?.(message.id, generatedAudioUrl);
+      playExclusiveAudioUrl(resolveAudioUrl(generatedAudioUrl), {
+        unlockAudio,
+        onStarted: () => dismissAudioAutoplayBlocked(),
+        onError: () => notifyAudioAutoplayBlocked(),
+      });
     } catch {
-      // ignore browser TTS errors
+      notifyAudioAutoplayBlocked();
     }
   }
 
@@ -143,7 +156,7 @@ export default function ChatMessageList({
                       <button
                         type="button"
                         className="replay-audio-btn"
-                        onClick={() => replayAudio(audioSrc, m.text)}
+                        onClick={() => replayAudio(m, audioSrc)}
                       >
                         重听
                       </button>

@@ -78,6 +78,7 @@ export type AdminAdSessionDetail = AdminAdSessionMeta & {
     stage?: number;
     storedFilename?: string;
     publicUrl?: string;
+    playbackUrl?: string;
     transcript?: string;
     assistantReply?: string;
     quality?: {

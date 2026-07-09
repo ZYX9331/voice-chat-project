@@ -57,6 +57,7 @@ def get_router(store_lock):
         assistant_meta: dict | None = None,
         prompt_mode: str | None = None,
         system_prompt_snapshot: str | None = None,
+        assistant_message_id: str | None = None,
     ) -> dict | None:
         async with store_lock:
             return append_chat_turn_service(
@@ -67,6 +68,7 @@ def get_router(store_lock):
                 assistant_meta=assistant_meta,
                 prompt_mode=prompt_mode,
                 system_prompt_snapshot=system_prompt_snapshot,
+                assistant_message_id=assistant_message_id,
             )
 
     async def get_model_history(session_id: str, user_id: str) -> list[dict[str, str]]:
@@ -166,6 +168,7 @@ def get_router(store_lock):
                 prompt_mode = existing.get("promptMode")
         session_title = await resolve_session_title(sid, user.get("id"), user_text)
         user_message = make_user_message(user_text, input_type="text")
+        assistant_message_id = payload.assistantMessageId
         prompt_mode, system_prompt = resolve_system_prompt(
             prompt_mode, payload.systemPromptOverride, payload.stage
         )
@@ -262,7 +265,7 @@ def get_router(store_lock):
 
         async def event_stream():
             queue: asyncio.Queue[dict | None] = asyncio.Queue()
-            tts_enabled = has_tts_sse_env()
+            tts_enabled = payload.ttsEnabled is not False and has_tts_sse_env()
 
             async def producer():
                 assistant_parts: list[str] = []
@@ -317,6 +320,7 @@ def get_router(store_lock):
                         assistant_meta=build_structured_reply_meta(structured_reply),
                         prompt_mode=prompt_mode,
                         system_prompt_snapshot=system_prompt,
+                        assistant_message_id=assistant_message_id,
                     )
                     if not session:
                         raise HTTPException(status_code=404, detail="session not found")
@@ -327,11 +331,6 @@ def get_router(store_lock):
                             async for audio in stream_tts_v3_sse(assistant_text, sid):
                                 index += 1
                                 audio_b64 = base64.b64encode(audio).decode("utf-8")
-                                print(
-                                    "emit audio_segment "
-                                    f"idx={index} raw_bytes_len={len(audio)} "
-                                    f"base64_len={len(audio_b64)}"
-                                )
                                 payload = {
                                     "type": "audio_segment",
                                     "segmentId": f"seg_{index:03d}",
@@ -343,10 +342,8 @@ def get_router(store_lock):
                         except Exception as e:
                             print(f"SSE stream failed, fallback to /tts/full: {e}")
                         finally:
-                            print(f"emit audio_done total_segments={index}")
                             await queue.put({"type": "audio_done"})
                     else:
-                        print("emit audio_done total_segments=0")
                         await queue.put({"type": "audio_done"})
 
                     await queue.put({"type": "done"})

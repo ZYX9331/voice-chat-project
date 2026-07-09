@@ -31,6 +31,7 @@ type UseTextChatParams = {
   setLastLatencySeconds: (value: number | null) => void;
   isUploading: boolean;
   isHydratingSession: boolean;
+  llmTtsEnabled: boolean;
   promptMode: "screening" | "companion";
   systemPromptOverride: string;
   stage?: number;
@@ -59,6 +60,7 @@ export function useTextChat({
   setLastLatencySeconds,
   isUploading,
   isHydratingSession,
+  llmTtsEnabled,
   promptMode,
   systemPromptOverride,
   stage,
@@ -119,11 +121,15 @@ export function useTextChat({
           promptMode: "screening" | "companion";
           systemPromptOverride: string;
           stage?: number;
+          assistantMessageId?: string;
+          ttsEnabled?: boolean;
         } = {
           text: trimmed,
           sessionId: currentSessionId || null,
           promptMode,
           systemPromptOverride,
+          assistantMessageId: assistantMsgId,
+          ttsEnabled: llmTtsEnabled,
         };
         if (stage != null) {
           payload.stage = stage;
@@ -187,7 +193,24 @@ export function useTextChat({
                   m.id === assistantMsgId ? { ...m, audioUrl: mergedUrl } : m
                 )
               );
-              setAutoPlayAudioUrl(mergedUrl);
+            }
+            if (llmTtsEnabled && assistantText.trim()) {
+              void (async () => {
+                const persistedAudioUrl = await requestFullTts(
+                  assistantText,
+                  resolvedSessionId,
+                  { cacheKey: assistantMsgId, messageId: assistantMsgId }
+                );
+                if (persistedAudioUrl) {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === assistantMsgId
+                        ? { ...m, audioUrl: persistedAudioUrl }
+                        : m
+                    )
+                  );
+                }
+              })();
             }
             audioChunkBase64Ref.current = [];
             ttsStreamStartedRef.current = false;
@@ -230,9 +253,12 @@ export function useTextChat({
 
       if (streamSucceeded) {
         if (assistantText.trim()) {
-          if (!receivedAudioSegments) {
+          if (llmTtsEnabled && !receivedAudioSegments) {
             void (async () => {
-              const audioUrl = await requestFullTts(assistantText, resolvedSessionId);
+              const audioUrl = await requestFullTts(assistantText, resolvedSessionId, {
+                cacheKey: assistantMsgId,
+                messageId: assistantMsgId,
+              });
               if (audioUrl) {
                 setMessages((prev) =>
                   prev.map((m) =>

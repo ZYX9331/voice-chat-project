@@ -115,10 +115,9 @@ async function unlockAudioWithTimeout(unlockAudio?: () => Promise<unknown>) {
 const DEBUG_AUDIO = false;
 
 function dbg(label: string, url: string, extra?: Record<string, unknown>) {
-  if (!DEBUG_AUDIO) return;
-  const shortUrl = url.split("/").slice(-2).join("/");
-  const ts = performance.now().toFixed(1);
-  console.log(`[audio][${ts}ms] ${label}`, shortUrl, extra ?? "");
+  void label;
+  void url;
+  void extra;
 }
 
 function attachDebugListeners(audio: HTMLAudioElement, url: string) {

@@ -166,6 +166,7 @@ def append_chat_turn(
     assistant_meta: dict | None = None,
     prompt_mode: str | None = None,
     system_prompt_snapshot: str | None = None,
+    assistant_message_id: str | None = None,
 ) -> dict | None:
     data = load_store()
     sessions = data.setdefault("sessions", {})
@@ -198,7 +199,10 @@ def append_chat_turn(
     if not user_message.get("createdAt"):
         user_message["createdAt"] = now_iso()
     session["messages"].append(user_message)
-    session["messages"].append(make_message("assistant", assistant_text, assistant_meta))
+    assistant_extra = dict(assistant_meta or {})
+    if assistant_message_id:
+        assistant_extra["id"] = assistant_message_id
+    session["messages"].append(make_message("assistant", assistant_text, assistant_extra))
     if user_message.get("role") == "user":
         session["lastUserAt"] = user_message.get("createdAt") or now_iso()
         session["unansweredInitiativeCount"] = 0
@@ -239,6 +243,33 @@ def append_chat_turn(
                 session["initiativeMuted"] = True
     session["updatedAt"] = now_iso()
 
+    save_store(data)
+    if _is_companion_session(session):
+        upsert_companion_session(session)
+    return session
+
+
+def update_message_audio_url(
+    session_id: str,
+    user_id: str,
+    message_id: str,
+    audio_url: str,
+) -> dict | None:
+    data = load_store()
+    session = data.get("sessions", {}).get(session_id)
+    if not session or session.get("userId") != user_id:
+        return None
+
+    updated = False
+    for message in session.get("messages") or []:
+        if message.get("id") == message_id:
+            message["audioUrl"] = audio_url
+            updated = True
+            break
+    if not updated:
+        return None
+
+    session["updatedAt"] = now_iso()
     save_store(data)
     if _is_companion_session(session):
         upsert_companion_session(session)

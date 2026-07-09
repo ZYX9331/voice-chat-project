@@ -58,9 +58,7 @@ const SAMPLES_PER_CHUNK = Math.round((PCM_SAMPLE_RATE * CHUNK_MS) / 1000);
 const DEBUG_STREAM_ASR = false;
 
 function debugStreamAsrLog(...args: unknown[]) {
-  if (DEBUG_STREAM_ASR) {
-    console.log(...args);
-  }
+  void args;
 }
 
 function debugStreamAsrWarn(...args: unknown[]) {

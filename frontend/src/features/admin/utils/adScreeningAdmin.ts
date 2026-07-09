@@ -1,5 +1,8 @@
 import type { AdminAdSessionDetail } from "@features/admin/api/adminApi";
+import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
+import { getMocaDrawingTask } from "@features/ad-test/components/moca/mocaTaskConfig";
 import { buildSketchSvg } from "@features/ad-test/components/moca/sketchUtils";
+import type { TestStage } from "@features/ad-test/types/adTest";
 
 export const AD_STAGE_LIST = [1, 2, 3, 4, 5, 6, 7] as const;
 export const MOCA_STAGE_LIST = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
@@ -136,6 +139,16 @@ export function getMocaStageDrawingUrl(detail: AdminAdSessionDetail | null, stag
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rebuiltSvg)}`;
 }
 
+export function getMocaStageReferenceImageUrl(
+  detail: AdminAdSessionDetail | null,
+  stage: number
+) {
+  if (!isMocaBattery(detail)) return null;
+  const task = getMocaDrawingTask(stage as TestStage);
+  if (!task?.backgroundAssetPath) return null;
+  return getAssessmentBankAssetUrl("moca-8.3-mandarin", task.backgroundAssetPath);
+}
+
 export function getMocaStageEvaluation(
   detail: AdminAdSessionDetail | null,
   stage: number
@@ -152,16 +165,16 @@ export function getMocaStageEvaluation(
       : "";
     const criteria: MocaStageCriterion[] = [
       {
-        label: "按 1→一→2→二→3→三→4→四→5 的顺序触发节点",
+        label: "是否按 1→一→2→二→3→三→4→四→5 的顺序触发节点",
         passed: Boolean(scoring.sequenceIsExact),
         detail: sequence ? `实际顺序：${sequence}` : undefined,
       },
       {
-        label: "圆外连线没有真正交叉",
+        label: "圆外连线是否做到没有交叉",
         passed: !Boolean(scoring.hasCrossing),
       },
       {
-        label: "没有回到起点重复连线",
+        label: "是否没有回到起点重复连线",
         passed: !Boolean(scoring.returnedToStart),
       },
     ];
@@ -179,23 +192,23 @@ export function getMocaStageEvaluation(
     const criteriaMap = asRecord(scoring.criteria) || {};
     const criteria: MocaStageCriterion[] = [
       {
-        label: "整体看起来是立体床架，而不是平面线条",
+        label: "整体是否看起来是立体床架，而不是平面线条",
         passed: Boolean(criteriaMap.is3D),
       },
       {
-        label: "关键边框基本齐全",
+        label: "关键边框是否基本齐全",
         passed: Boolean(criteriaMap.allEdgesPresent),
       },
       {
-        label: "线段基本连通，允许少量小断点",
+        label: "线段是否基本连通，允许少量小断点",
         passed: Boolean(criteriaMap.connectedOrSmallGap),
       },
       {
-        label: "没有明显多余线条干扰结构",
+        label: "是否没有明显多余线条干扰结构",
         passed: Boolean(criteriaMap.noExtraLines),
       },
       {
-        label: "整体比例和平行关系基本合理",
+        label: "整体比例和平行关系是否基本合理",
         passed: Boolean(criteriaMap.parallelAndProportionate),
       },
     ];
@@ -223,15 +236,15 @@ export function getMocaStageEvaluation(
         : undefined;
     const criteria: MocaStageCriterion[] = [
       {
-        label: "钟表轮廓完整且接近圆形",
+        label: "钟表轮廓是否完整且接近圆形",
         passed: Number(scoring.outlineScore || 0) > 0,
       },
       {
-        label: "数字数量和分布基本正确",
+        label: "数字数量和分布是否基本正确",
         passed: Number(scoring.numbersScore || 0) > 0,
       },
       {
-        label: "指针时间接近 10:05，且长短关系合理",
+        label: "指针时间是否接近 10:05，且长短关系合理",
         passed: Number(scoring.handsScore || 0) > 0,
         detail:
           typeof minuteHandAngle === "number" && typeof hourHandAngle === "number"
@@ -564,7 +577,7 @@ export function groupStageConversationTurns(detail: AdminAdSessionDetail | null)
     const list = map.get(stage) || [];
     list.push({
       userText: (msg.text || "").trim() || upload?.transcript?.trim() || "",
-      userAudioUrl: upload?.publicUrl,
+      userAudioUrl: upload?.playbackUrl || upload?.publicUrl,
       assistantText:
         (next?.role === "assistant" ? next.text : undefined)?.trim() ||
         upload?.assistantReply?.trim() ||
@@ -598,7 +611,7 @@ export function getStageAnswer(
   const usable = uploads
     .map((item) => item.transcript?.trim())
     .filter((text): text is string => Boolean(text));
-  if (!usable.length) return "\u6682\u65e0\u8f6c\u5199";
+  if (!usable.length) return "\u5df2\u8bb0\u5f55\u539f\u59cb\u5f55\u97f3\uff0c\u5f85\u4eba\u5de5\u542c\u5f55";
   return usable.join(" / ");
 }
 
