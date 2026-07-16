@@ -36,6 +36,7 @@ export function useMocaPromptFlowController() {
     options: MocaPromptFlowOptions;
   } | null>(null);
   const currentItemIndexRef = useRef(0);
+  const playItemAtIndexRef = useRef<(playbackToken: number, index: number) => void>(() => {});
   const {
     unlockAudio,
     dismissAudioAutoplayBlocked,
@@ -104,7 +105,7 @@ export function useMocaPromptFlowController() {
           setState(nextDelayMs > 0 ? "waiting_delay" : "playing_sequence");
           timerRef.current = window.setTimeout(() => {
             timerRef.current = null;
-            playItemAtIndex(playbackToken, nextIndex);
+            playItemAtIndexRef.current(playbackToken, nextIndex);
           }, nextDelayMs);
         },
         onError: () => {
@@ -114,7 +115,7 @@ export function useMocaPromptFlowController() {
             retryCountRef.current += 1;
             retryTimerRef.current = window.setTimeout(() => {
               retryTimerRef.current = null;
-              playItemAtIndex(playbackToken, index);
+              playItemAtIndexRef.current(playbackToken, index);
             }, RETRY_DELAY_MS);
             return;
           }
@@ -130,6 +131,10 @@ export function useMocaPromptFlowController() {
       unlockAudio,
     ]
   );
+
+  useEffect(() => {
+    playItemAtIndexRef.current = playItemAtIndex;
+  }, [playItemAtIndex]);
 
   const startFlow = useCallback(
     (items: MocaPromptFlowItem[], options: MocaPromptFlowOptions = {}) => {

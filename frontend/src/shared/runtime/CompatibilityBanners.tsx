@@ -1,5 +1,51 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
+
+function SlowNetworkBanner() {
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return null;
+
+  return (
+    <div className="compatibility-banner soft">
+      <div className="compatibility-banner-head">
+        <div className="compatibility-banner-title">当前网络较慢</div>
+        <button
+          type="button"
+          className="compatibility-banner-close"
+          onClick={() => setDismissed(true)}
+          aria-label="收起网络慢提示"
+        >
+          收起
+        </button>
+      </div>
+      <div className="compatibility-banner-copy">
+        建议等待音频和历史加载完成后再继续操作，避免重复点击或重复提交。
+      </div>
+    </div>
+  );
+}
+
+function MicrophoneErrorBanner({ message }: { message: string }) {
+  const [dismissed, setDismissed] = useState(false);
+  if (dismissed) return null;
+
+  return (
+    <div className="compatibility-banner warning">
+      <div className="compatibility-banner-head">
+        <div className="compatibility-banner-title">麦克风不可用</div>
+        <button
+          type="button"
+          className="compatibility-banner-close"
+          onClick={() => setDismissed(true)}
+          aria-label="收起麦克风告警"
+        >
+          收起
+        </button>
+      </div>
+      <div className="compatibility-banner-copy">{message}</div>
+    </div>
+  );
+}
 
 export default function CompatibilityBanners() {
   const {
@@ -14,42 +60,23 @@ export default function CompatibilityBanners() {
     shouldSuggestLandscape,
     unlockAudio,
   } = useCompatibility();
-  const [slowNetworkDismissed, setSlowNetworkDismissed] = useState(false);
-  const [microphoneErrorDismissed, setMicrophoneErrorDismissed] = useState(false);
-
   const showSlowNetwork = isOnline && networkQuality === "slow";
   const showAudioUnlock = coarsePointer && audioAutoplayBlocked;
   const showMicPrompt = coarsePointer && isOnline && !microphonePermitted;
   const showMicError =
     coarsePointer && isOnline && !microphonePermitted && microphoneError != null;
-  const showSlowNetworkBanner = showSlowNetwork && !slowNetworkDismissed;
-  const showMicErrorBanner = showMicError && !microphoneErrorDismissed;
   const hideBanners =
     typeof document !== "undefined" &&
     document.body.dataset.hideCompatibilityBanners === "true";
 
-  useEffect(() => {
-    if (!showSlowNetwork) {
-      setSlowNetworkDismissed(false);
-    }
-  }, [showSlowNetwork]);
-
-  useEffect(() => {
-    if (!showMicError) {
-      setMicrophoneErrorDismissed(false);
-      return;
-    }
-    setMicrophoneErrorDismissed(false);
-  }, [microphoneError, showMicError]);
-
   if (
     hideBanners ||
     (!shouldSuggestLandscape &&
-      !showSlowNetworkBanner &&
+      !showSlowNetwork &&
       isOnline &&
       !showAudioUnlock &&
       !showMicPrompt &&
-      !showMicErrorBanner)
+      !showMicError)
   ) {
     return null;
   }
@@ -65,24 +92,7 @@ export default function CompatibilityBanners() {
         </div>
       ) : null}
 
-      {showSlowNetworkBanner ? (
-        <div className="compatibility-banner soft">
-          <div className="compatibility-banner-head">
-            <div className="compatibility-banner-title">当前网络较慢</div>
-            <button
-              type="button"
-              className="compatibility-banner-close"
-              onClick={() => setSlowNetworkDismissed(true)}
-              aria-label="收起网络慢提示"
-            >
-              收起
-            </button>
-          </div>
-          <div className="compatibility-banner-copy">
-            建议等待音频和历史加载完成后再继续操作，避免重复点击或重复提交。
-          </div>
-        </div>
-      ) : null}
+      {showSlowNetwork ? <SlowNetworkBanner /> : null}
 
       {shouldSuggestLandscape ? (
         <div className="compatibility-banner neutral">
@@ -117,22 +127,7 @@ export default function CompatibilityBanners() {
         </div>
       ) : null}
 
-      {showMicErrorBanner ? (
-        <div className="compatibility-banner warning">
-          <div className="compatibility-banner-head">
-            <div className="compatibility-banner-title">麦克风不可用</div>
-            <button
-              type="button"
-              className="compatibility-banner-close"
-              onClick={() => setMicrophoneErrorDismissed(true)}
-              aria-label="收起麦克风告警"
-            >
-              收起
-            </button>
-          </div>
-          <div className="compatibility-banner-copy">{microphoneError}</div>
-        </div>
-      ) : null}
+      {showMicError && microphoneError ? <MicrophoneErrorBanner message={microphoneError} /> : null}
 
       {showMicPrompt && !showMicError ? (
         <div className="compatibility-banner action">

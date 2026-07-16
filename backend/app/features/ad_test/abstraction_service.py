@@ -7,50 +7,58 @@ This module owns question flow, LLM grading, and persistence snapshots.
 
 from __future__ import annotations
 
-import json
+import asyncio
 import re
 from typing import Literal, TypedDict
+from uuid import uuid4
 
 from app.features.ad_test.service import (
+    get_active_ad_test_session,
+    list_pending_stage9_formal_jobs,
     merge_ad_test_runtime_fields,
     merge_ad_test_stage_result_fields,
+    settle_stage9_formal_job,
 )
 
-AnswerType = Literal["correct", "too_concrete", "wrong", "timeout"]
+AnswerType = Literal["correct", "too_concrete", "wrong", "timeout", "skipped", "pending"]
 Mode = Literal["practice", "pair1", "pair2"]
 State = Literal[
+    "PRACTICE_AUDIO_WAIT",
     "PRACTICE_WAIT",
     "PRACTICE_HINT_WAIT",
+    "PRACTICE_CORRECT_WAIT",
+    "PRACTICE_REVEAL_WAIT",
+    "PAIR1_AUDIO_WAIT",
     "PAIR1_WAIT",
-    "PAIR1_HINT_WAIT",
+    "PAIR2_AUDIO_WAIT",
     "PAIR2_WAIT",
-    "PAIR2_HINT_WAIT",
     "DONE",
 ]
 
-PRACTICE_LABEL = "练习题：桔子和香蕉"
-PAIR1_LABEL = "题目 1：钥匙和螺丝刀"
+PRACTICE_LABEL = "练习：桔子和香蕉"
+PAIR1_LABEL = "题目 1：锤子和螺丝刀"
 PAIR2_LABEL = "题目 2：火柴和台灯"
 TIMEOUT_SECONDS = 30
 
-INTRO_FILES = ["09-abstraction-example-intro.mp3", "09-abstraction-question-1.mp3"]
-REVEAL_AND_PAIR1_FILES = ["09-abstraction-example-reveal.mp3", "09-abstraction-question-2.mp3"]
+PRACTICE_FILES = ["09-abstraction-question-1.mp3"]
+PRACTICE_CORRECT_FILES = ["09-abstraction-example-correct.mp3"]
+PRACTICE_HINT_FILES = ["09-abstraction-hint.mp3"]
+PRACTICE_REVEAL_FILES = ["09-abstraction-example-reveal.mp3"]
 PAIR1_FILES = ["09-abstraction-question-2.mp3"]
 PAIR2_FILES = ["09-abstraction-question-3.mp3"]
-HINT_FILES = ["09-abstraction-hint.mp3"]
 
-VALID_ANSWER_TYPES = {"correct", "too_concrete", "wrong"}
+VALID_ANSWER_TYPES = {"correct", "too_concrete", "wrong", "skipped"}
 
 PAIR_CONFIG: dict[Mode, dict[str, object]] = {
     "practice": {
         "label": PRACTICE_LABEL,
-        "accepted": ["水果"],
-        "too_concrete": ["吃的", "能吃", "甜的", "黄色", "黄的", "植物"],
+        "accepted": ["水果", "果物"],
+        "too_concrete": ["能吃", "甜", "黄色", "橙色"],
         "explicit_wrong": [],
     },
     "pair1": {
         "label": PAIR1_LABEL,
-        "accepted": ["工具", "用具", "五金工具", "修理工具", "工作工具"],
+        "accepted": ["工具", "用具", "五金工具", "木工", "建筑", "工作工具", "修理工具"],
         "too_concrete": ["金属", "铁", "修东西", "干活用"],
         "explicit_wrong": ["仪器", "把手"],
     },
@@ -62,75 +70,28 @@ PAIR_CONFIG: dict[Mode, dict[str, object]] = {
     },
 }
 
-LLM_SYSTEM_PROMPT = """你是 MoCA 抽象思维任务的评分助手。
-
-你会收到一个 JSON：
-{
-  "mode": "practice" | "pair1" | "pair2",
-  "audio_transcript": "患者回答原文",
-  "hint_given": true | false
+LLM_VERDICT_PROMPTS: dict[Mode, str] = {
+    "practice": "题干对象：桔子、香蕉。T：水果或等价共同类别。F：具体描述、其他答案、否定、反问、题干复述。仅输出大写 T 或 F。",
+    "pair1": "题干对象：锤子、螺丝刀。T：工具或等价共同类别。F：具体描述、其他答案、否定、反问、题干复述。仅输出大写 T 或 F。",
+    "pair2": "题干对象：火柴、台灯。T：光、照明或等价共同类别。F：具体描述、其他答案、否定、反问、题干复述。仅输出大写 T 或 F。",
 }
-
-请严格按以下规则判断：
-1. 只输出本次所需段落，顺序固定为：
-<report_facing>...</report_facing>
-2. report_facing 内必须是合法 JSON：
-{"is_correct": bool, "answer_type": "correct" | "too_concrete" | "wrong"}
-3. practice：桔子和香蕉，共同类别正确答案是“水果”或同义表达。
-4. pair1：钥匙和螺丝刀，共同类别正确答案是“工具/用具/五金工具/修理工具/工作工具”等抽象类别。
-5. pair2：火柴和台灯，共同类别正确答案是“光/照明/光源/照明工具/发光的东西”等抽象类别。
-6. 只要回答停留在具体特征、用途、材质、颜色、热量等层面，归类为 too_concrete。
-7. 其他不正确回答归类为 wrong。
-"""
-
-PAIR_PROMPT_CONTEXT: dict[Mode, dict[str, object]] = {
-    "practice": {
-        "pair_words": ["橘子", "香蕉"],
-        "spoken_prompt": "我告诉您两个词语。请告诉我，它们属于哪一类。",
-        "hint_prompt": "如果患者回答太具体，请再请他概括成更共同的类别。",
-    },
-    "pair1": {
-        "pair_words": ["钥匙", "螺丝刀"],
-        "spoken_prompt": "我告诉您两个词语。请告诉我，它们属于哪一类。",
-        "hint_prompt": "如果患者回答太具体，请再请他概括成更共同的类别。",
-    },
-    "pair2": {
-        "pair_words": ["火柴", "台灯"],
-        "spoken_prompt": "我告诉您两个词语。请告诉我，它们属于哪一类。",
-        "hint_prompt": "如果患者回答太具体，请再请他概括成更共同的类别。",
-    },
-}
-
-LLM_SYSTEM_PROMPT = """你是 MoCA 抽象思维任务的评分助手。
-你会收到一个 JSON:{
-  "mode": "practice" | "pair1" | "pair2",
-  "pair_words": ["本题两个词语"],
-  "spoken_prompt": "考官原始提示语",
-  "hint_prompt": "需要更概括时的追问提示语，可能为 null",
-  "audio_transcript": "患者回答原文",
-  "hint_given": true | false
-}
-
-请严格按以下规则判断：
-1. spoken_prompt 和 hint_prompt 只是题目上下文，不是患者答案；如果患者只是复述“它们属于哪一类”“更概括一点”之类提示语，不算正确答案。
-2. report_facing 内必须是合法 JSON：{"is_correct": bool, "answer_type": "correct" | "too_concrete" | "wrong"}。
-3. practice 的正确共同类别是“水果”或同义表达。
-4. pair1 的正确共同类别是“工具/用具/五金工具/修理工具/工作工具”等抽象类别。
-5. pair2 的正确共同类别是“光/照明/光源/照明工具/发光的东西”等抽象类别。
-6. 如果回答停留在具体特征、用途、材质、颜色、冷热等层面，归类为 too_concrete。
-7. 其他不正确回答归类为 wrong。
-8. 只输出 <report_facing>...</report_facing>，不要输出其他文字。
-"""
 
 
 class AnswerRecord(TypedDict):
     state: State
     mode: Mode
+    attempt: int
     label: str
     text: str
+    verdict: Literal["T", "F"] | None
     answer_type: AnswerType
-    is_correct: bool
+    is_correct: bool | None
     hint_given: bool
+    evaluation_source: str
+    llm_raw_output: str | None
+    scoring_reason: str | None
+    job_id: str | None
+    grading_status: Literal["pending", "settled", "skipped", "timeout"]
 
 
 class AbstractionSession(TypedDict):
@@ -140,28 +101,40 @@ class AbstractionSession(TypedDict):
     answers: list[AnswerRecord]
     total_score: int | None
     pending_after_audio: list[dict]
+    audio_sequence: int
+    awaiting_audio_id: str | None
+    run_id: str
+    ad_test_session_id: str | None
+    formal_jobs: dict[str, dict]
 
 
 abstraction_sessions: dict[str, AbstractionSession] = {}
 
 
-def create_session() -> AbstractionSession:
+def create_session(ad_test_session_id: str | None = None) -> AbstractionSession:
     return AbstractionSession(
-        state="PRACTICE_WAIT",
+        state="PRACTICE_AUDIO_WAIT",
         hint_given=False,
         scores={"pair1": None, "pair2": None},
         answers=[],
         total_score=None,
         pending_after_audio=[],
+        audio_sequence=0,
+        awaiting_audio_id=None,
+        run_id=uuid4().hex,
+        ad_test_session_id=ad_test_session_id,
+        formal_jobs={},
     )
 
 
 def initialize_session(user_id: str) -> list[dict]:
-    session = create_session()
+    active_session = get_active_ad_test_session(user_id) or {}
+    ad_test_session_id = str(active_session.get("id") or "").strip() or None
+    session = create_session(ad_test_session_id)
     abstraction_sessions[user_id] = session
     session["pending_after_audio"] = [build_start_recording_event(PRACTICE_LABEL)]
     persist_runtime_snapshot(user_id, session)
-    return [build_play_audio_event(INTRO_FILES, PRACTICE_LABEL)]
+    return [queue_audio_playback(session, PRACTICE_FILES, PRACTICE_LABEL)]
 
 
 def resolve_mode(state: State) -> Mode:
@@ -176,8 +149,15 @@ def resolve_label_for_state(state: State) -> str:
     return str(PAIR_CONFIG[resolve_mode(state)]["label"])
 
 
-def build_play_audio_event(files: list[str], label: str) -> dict:
-    return {"type": "play_audio", "files": files, "label": label}
+def build_play_audio_event(files: list[str], label: str, audio_id: str) -> dict:
+    return {"type": "play_audio", "files": files, "label": label, "audio_id": audio_id}
+
+
+def queue_audio_playback(session: AbstractionSession, files: list[str], label: str) -> dict:
+    session["audio_sequence"] += 1
+    audio_id = f"audio-{session['audio_sequence']}"
+    session["awaiting_audio_id"] = audio_id
+    return build_play_audio_event(files, label, audio_id)
 
 
 def build_start_recording_event(label: str) -> dict:
@@ -189,14 +169,17 @@ def build_start_recording_event(label: str) -> dict:
 
 
 def finalize_scores(session: AbstractionSession) -> dict:
-    total_score = sum(value for value in session["scores"].values() if isinstance(value, int))
+    scores = session["scores"]
+    is_pending = any(not isinstance(scores.get(mode), int) for mode in ("pair1", "pair2"))
+    total_score = None if is_pending else int(scores["pair1"]) + int(scores["pair2"])
     session["total_score"] = total_score
-    return {
+    event = {
         "type": "task_complete",
-        "scores": session["scores"],
-        "total_score": total_score,
         "label": "完成",
     }
+    if is_pending:
+        event["grading_pending"] = True
+    return event
 
 
 def build_transition(
@@ -211,69 +194,40 @@ def build_transition(
     return emit_now
 
 
-def transition_after_correct(session: AbstractionSession, mode: Mode) -> list[dict]:
-    if mode == "practice":
+def transition_after_practice(session: AbstractionSession, is_correct: bool) -> list[dict]:
+    if is_correct:
         return build_transition(
             session,
-            next_state="PAIR1_WAIT",
-            emit_now=[build_play_audio_event(PAIR1_FILES, PAIR1_LABEL)],
-            after_audio=[build_start_recording_event(PAIR1_LABEL)],
-        )
-    if mode == "pair1":
-        session["scores"]["pair1"] = 1
-        return build_transition(
-            session,
-            next_state="PAIR2_WAIT",
-            emit_now=[build_play_audio_event(PAIR2_FILES, PAIR2_LABEL)],
-            after_audio=[build_start_recording_event(PAIR2_LABEL)],
+            next_state="PRACTICE_CORRECT_WAIT",
+            emit_now=[queue_audio_playback(session, PRACTICE_CORRECT_FILES, PRACTICE_LABEL)],
         )
 
-    session["scores"]["pair2"] = 1
-    return build_transition(
-        session,
-        next_state="DONE",
-        emit_now=[finalize_scores(session)],
-    )
-
-
-def transition_after_incorrect(session: AbstractionSession, mode: Mode) -> list[dict]:
-    if not session["hint_given"]:
+    if session["state"] == "PRACTICE_WAIT":
         session["hint_given"] = True
-        next_state: State
-        label: str
-        if mode == "practice":
-            next_state = "PRACTICE_HINT_WAIT"
-            label = PRACTICE_LABEL
-        elif mode == "pair1":
-            next_state = "PAIR1_HINT_WAIT"
-            label = PAIR1_LABEL
-        else:
-            next_state = "PAIR2_HINT_WAIT"
-            label = PAIR2_LABEL
         return build_transition(
             session,
-            next_state=next_state,
-            emit_now=[build_play_audio_event(HINT_FILES, label)],
-            after_audio=[build_start_recording_event(label)],
+            next_state="PRACTICE_HINT_WAIT",
+            emit_now=[queue_audio_playback(session, PRACTICE_HINT_FILES, PRACTICE_LABEL)],
+            after_audio=[build_start_recording_event(PRACTICE_LABEL)],
         )
 
-    if mode == "practice":
-        return build_transition(
-            session,
-            next_state="PAIR1_WAIT",
-            emit_now=[build_play_audio_event(REVEAL_AND_PAIR1_FILES, PAIR1_LABEL)],
-            after_audio=[build_start_recording_event(PAIR1_LABEL)],
-        )
-    if mode == "pair1":
-        session["scores"]["pair1"] = 0
-        return build_transition(
-            session,
-            next_state="PAIR2_WAIT",
-            emit_now=[build_play_audio_event(PAIR2_FILES, PAIR2_LABEL)],
-            after_audio=[build_start_recording_event(PAIR2_LABEL)],
-        )
+    return build_transition(
+        session,
+        next_state="PRACTICE_REVEAL_WAIT",
+        emit_now=[queue_audio_playback(session, PRACTICE_REVEAL_FILES, PRACTICE_LABEL)],
+    )
 
-    session["scores"]["pair2"] = 0
+
+def transition_after_pair1(session: AbstractionSession) -> list[dict]:
+    return build_transition(
+        session,
+        next_state="PAIR2_AUDIO_WAIT",
+        emit_now=[queue_audio_playback(session, PAIR2_FILES, PAIR2_LABEL)],
+        after_audio=[build_start_recording_event(PAIR2_LABEL)],
+    )
+
+
+def complete_after_formal_submission(session: AbstractionSession) -> list[dict]:
     return build_transition(
         session,
         next_state="DONE",
@@ -281,38 +235,59 @@ def transition_after_incorrect(session: AbstractionSession, mode: Mode) -> list[
     )
 
 
-def transition_after_timeout(session: AbstractionSession, state: State) -> list[dict]:
-    if state == "PRACTICE_WAIT" or state == "PRACTICE_HINT_WAIT":
-        return build_transition(
-            session,
-            next_state="PAIR1_WAIT",
-            emit_now=[build_play_audio_event(REVEAL_AND_PAIR1_FILES, PAIR1_LABEL)],
-            after_audio=[build_start_recording_event(PAIR1_LABEL)],
-        )
-    if state == "PAIR1_WAIT" or state == "PAIR1_HINT_WAIT":
-        session["scores"]["pair1"] = 0
-        return build_transition(
-            session,
-            next_state="PAIR2_WAIT",
-            emit_now=[build_play_audio_event(PAIR2_FILES, PAIR2_LABEL)],
-            after_audio=[build_start_recording_event(PAIR2_LABEL)],
-        )
-
-    session["scores"]["pair2"] = 0
-    return build_transition(
-        session,
-        next_state="DONE",
-        emit_now=[finalize_scores(session)],
-    )
-
-
-def consume_audio_done(user_id: str) -> list[dict]:
+def consume_audio_done(user_id: str, audio_id: str | None) -> list[dict]:
     session = abstraction_sessions.get(user_id)
-    if not session or session["state"] == "DONE":
+    if (
+        not session
+        or session["state"] == "DONE"
+        or not audio_id
+        or audio_id != session["awaiting_audio_id"]
+    ):
         return []
+
+    session["awaiting_audio_id"] = None
+
+    if session["state"] == "PRACTICE_AUDIO_WAIT":
+        session["state"] = "PRACTICE_WAIT"
+
+    if session["state"] in {"PRACTICE_CORRECT_WAIT", "PRACTICE_REVEAL_WAIT"}:
+        session["state"] = "PAIR1_AUDIO_WAIT"
+        session["pending_after_audio"] = [build_start_recording_event(PAIR1_LABEL)]
+        persist_runtime_snapshot(user_id, session)
+        return [queue_audio_playback(session, PAIR1_FILES, PAIR1_LABEL)]
+
+    if session["state"] == "PAIR1_AUDIO_WAIT":
+        session["state"] = "PAIR1_WAIT"
+    elif session["state"] == "PAIR2_AUDIO_WAIT":
+        session["state"] = "PAIR2_WAIT"
+
     pending = list(session["pending_after_audio"])
     session["pending_after_audio"] = []
+    persist_runtime_snapshot(user_id, session)
     return pending
+
+
+def resume_session(user_id: str) -> list[dict]:
+    session = abstraction_sessions.get(user_id)
+    if not session:
+        return []
+    if session["state"] == "DONE":
+        return [finalize_scores(session)]
+
+    waiting_audio: dict[State, tuple[list[str], str]] = {
+        "PRACTICE_AUDIO_WAIT": (PRACTICE_FILES, PRACTICE_LABEL),
+        "PRACTICE_HINT_WAIT": (PRACTICE_HINT_FILES, PRACTICE_LABEL),
+        "PRACTICE_CORRECT_WAIT": (PRACTICE_CORRECT_FILES, PRACTICE_LABEL),
+        "PRACTICE_REVEAL_WAIT": (PRACTICE_REVEAL_FILES, PRACTICE_LABEL),
+        "PAIR1_AUDIO_WAIT": (PAIR1_FILES, PAIR1_LABEL),
+        "PAIR2_AUDIO_WAIT": (PAIR2_FILES, PAIR2_LABEL),
+    }
+    if session["awaiting_audio_id"]:
+        files, label = waiting_audio.get(session["state"], ([], ""))
+        if files:
+            return [build_play_audio_event(files, label, session["awaiting_audio_id"])]
+
+    return [build_start_recording_event(resolve_label_for_state(session["state"]))]
 
 
 async def process_response(user_id: str, transcript: str) -> list[dict]:
@@ -321,29 +296,87 @@ async def process_response(user_id: str, transcript: str) -> list[dict]:
 
     if state == "DONE":
         return []
+    if state not in {"PRACTICE_WAIT", "PRACTICE_HINT_WAIT", "PAIR1_WAIT", "PAIR2_WAIT"}:
+        return []
 
     text = (transcript or "").strip()
-    if not text:
-        record_timeout_answer(session, state)
-        events = transition_after_timeout(session, state)
-        persist_runtime_snapshot(user_id, session)
-        if session["state"] == "DONE":
-            persist_result_snapshot(user_id, session)
-        return events
-
     mode = resolve_mode(state)
-    evaluation = await call_llm(mode, text, session["hint_given"])
-    record_answer(session, state, text, evaluation)
-
-    if evaluation["is_correct"]:
-        events = transition_after_correct(session, mode)
+    formal_job: dict | None = None
+    if mode == "practice":
+        if not text:
+            record_timeout_answer(session, state)
+            is_correct = False
+        else:
+            evaluation = await call_llm(mode, text)
+            record_answer(session, state, text, evaluation)
+            is_correct = bool(evaluation["is_correct"])
+        events = transition_after_practice(session, is_correct)
+    elif mode == "pair1":
+        if not text:
+            record_timeout_answer(session, state)
+            session["scores"]["pair1"] = 0
+        else:
+            formal_job = record_formal_pending_answer(session, state, text)
+        events = transition_after_pair1(session)
     else:
-        events = transition_after_incorrect(session, mode)
+        if not text:
+            record_timeout_answer(session, state)
+            session["scores"]["pair2"] = 0
+        else:
+            formal_job = record_formal_pending_answer(session, state, text)
+        events = complete_after_formal_submission(session)
 
     persist_runtime_snapshot(user_id, session)
     if session["state"] == "DONE":
         persist_result_snapshot(user_id, session)
+    if formal_job and session["ad_test_session_id"]:
+        schedule_formal_evaluation(
+            user_id=user_id,
+            session_id=session["ad_test_session_id"],
+            run_id=session["run_id"],
+            job=formal_job,
+        )
     return events
+
+
+def terminate_session(user_id: str) -> list[dict]:
+    session = abstraction_sessions.get(user_id)
+    if not session or session["state"] == "DONE":
+        return []
+
+    answered_modes = {answer["mode"] for answer in session["answers"]}
+    for mode in ("practice", "pair1", "pair2"):
+        if mode not in answered_modes:
+            record_skipped_answer(session, mode)
+    for mode in ("pair1", "pair2"):
+        if session["scores"][mode] is None:
+            session["scores"][mode] = 0
+
+    session["state"] = "DONE"
+    session["pending_after_audio"] = []
+    session["awaiting_audio_id"] = None
+    for job in session["formal_jobs"].values():
+        if job.get("status") == "pending":
+            job["status"] = "discarded"
+            for answer in session["answers"]:
+                if answer["job_id"] != job.get("jobId"):
+                    continue
+                answer.update(
+                    {
+                        "verdict": "F",
+                        "answer_type": "skipped",
+                        "is_correct": False,
+                        "evaluation_source": "terminated",
+                        "llm_raw_output": None,
+                        "scoring_reason": "操作员终止当前题目。",
+                        "grading_status": "skipped",
+                    }
+                )
+    complete = finalize_scores(session)
+    complete["terminated"] = True
+    persist_runtime_snapshot(user_id, session)
+    persist_result_snapshot(user_id, session)
+    return [complete]
 
 
 def record_answer(
@@ -359,11 +392,26 @@ def record_answer(
         {
             "state": state,
             "mode": mode,
+            "attempt": 2 if state == "PRACTICE_HINT_WAIT" else 1,
             "label": resolve_label_for_state(state),
             "text": text,
+            "verdict": str(evaluation.get("verdict") or ("T" if is_correct else "F")),
             "answer_type": answer_type if answer_type in VALID_ANSWER_TYPES else "wrong",
             "is_correct": is_correct,
-            "hint_given": session["hint_given"],
+            "hint_given": mode == "practice" and session["hint_given"],
+            "evaluation_source": str(evaluation.get("evaluation_source") or "unknown"),
+            "llm_raw_output": (
+                str(evaluation.get("llm_raw_output"))
+                if evaluation.get("llm_raw_output") is not None
+                else None
+            ),
+            "scoring_reason": (
+                str(evaluation.get("reason"))
+                if evaluation.get("reason") is not None
+                else None
+            ),
+            "job_id": None,
+            "grading_status": "settled",
         }
     )
 
@@ -373,13 +421,198 @@ def record_timeout_answer(session: AbstractionSession, state: State) -> None:
         {
             "state": state,
             "mode": resolve_mode(state),
+            "attempt": 2 if state == "PRACTICE_HINT_WAIT" else 1,
             "label": resolve_label_for_state(state),
             "text": "",
+            "verdict": "F",
             "answer_type": "timeout",
             "is_correct": False,
-            "hint_given": session["hint_given"],
+            "hint_given": resolve_mode(state) == "practice" and session["hint_given"],
+            "evaluation_source": "timeout",
+            "llm_raw_output": None,
+            "scoring_reason": "未检测到有效作答。",
+            "job_id": None,
+            "grading_status": "timeout",
         }
     )
+
+
+def record_skipped_answer(session: AbstractionSession, mode: Mode) -> None:
+    state: State = {
+        "practice": "PRACTICE_WAIT",
+        "pair1": "PAIR1_WAIT",
+        "pair2": "PAIR2_WAIT",
+    }[mode]
+    session["answers"].append(
+        {
+            "state": state,
+            "mode": mode,
+            "attempt": 1,
+            "label": resolve_label_for_state(state),
+            "text": "",
+            "verdict": "F",
+            "answer_type": "skipped",
+            "is_correct": False,
+            "hint_given": mode == "practice" and session["hint_given"],
+            "evaluation_source": "terminated",
+            "llm_raw_output": None,
+            "scoring_reason": "操作员终止当前题目。",
+            "job_id": None,
+            "grading_status": "skipped",
+        }
+    )
+
+
+def record_formal_pending_answer(
+    session: AbstractionSession,
+    state: State,
+    text: str,
+) -> dict:
+    mode = resolve_mode(state)
+    job = {
+        "jobId": uuid4().hex,
+        "mode": mode,
+        "attempt": 1,
+        "transcript": text,
+        "status": "pending",
+    }
+    session["formal_jobs"][mode] = job
+    session["answers"].append(
+        {
+            "state": state,
+            "mode": mode,
+            "attempt": 1,
+            "label": resolve_label_for_state(state),
+            "text": text,
+            "verdict": None,
+            "answer_type": "pending",
+            "is_correct": None,
+            "hint_given": False,
+            "evaluation_source": "pending",
+            "llm_raw_output": None,
+            "scoring_reason": None,
+            "job_id": str(job["jobId"]),
+            "grading_status": "pending",
+        }
+    )
+    return job
+
+
+def grading_status(session: AbstractionSession) -> str:
+    if any(job.get("status") == "pending" for job in session["formal_jobs"].values()):
+        return "pending"
+    if any(answer.get("grading_status") == "skipped" for answer in session["answers"]):
+        return "terminated"
+    if all(isinstance(session["scores"].get(mode), int) for mode in ("pair1", "pair2")):
+        return "complete"
+    return "pending"
+
+
+def schedule_formal_evaluation(
+    *,
+    user_id: str,
+    session_id: str,
+    run_id: str,
+    job: dict,
+) -> None:
+    asyncio.create_task(
+        evaluate_formal_job(
+            user_id=user_id,
+            session_id=session_id,
+            run_id=run_id,
+            job_id=str(job["jobId"]),
+            mode=str(job["mode"]),
+            transcript=str(job["transcript"]),
+        )
+    )
+
+
+async def evaluate_formal_job(
+    *,
+    user_id: str,
+    session_id: str,
+    run_id: str,
+    job_id: str,
+    mode: str,
+    transcript: str,
+) -> None:
+    if mode not in {"pair1", "pair2"}:
+        return
+    evaluation = await call_llm(mode, transcript)
+    outcome = settle_stage9_formal_job(
+        user_id,
+        session_id,
+        run_id,
+        job_id,
+        mode,
+        evaluation,
+    )
+    if outcome != "settled":
+        return
+
+    session = abstraction_sessions.get(user_id)
+    if (
+        not session
+        or session["run_id"] != run_id
+        or session["ad_test_session_id"] != session_id
+    ):
+        return
+
+    job = session["formal_jobs"].get(mode)
+    if not job or job.get("jobId") != job_id or job.get("status") != "pending":
+        return
+
+    verdict = "T" if evaluation.get("verdict") == "T" else "F"
+    is_correct = verdict == "T"
+    answer = next(
+        (
+            item
+            for item in session["answers"]
+            if item["job_id"] == job_id and item["mode"] == mode
+        ),
+        None,
+    )
+    if not answer:
+        return
+    answer_type = str(evaluation.get("answer_type") or "wrong")
+    answer.update(
+        {
+            "verdict": verdict,
+            "is_correct": is_correct,
+            "answer_type": answer_type if answer_type in VALID_ANSWER_TYPES else "wrong",
+            "evaluation_source": str(evaluation.get("evaluation_source") or "unknown"),
+            "llm_raw_output": (
+                str(evaluation.get("llm_raw_output"))
+                if evaluation.get("llm_raw_output") is not None
+                else None
+            ),
+            "scoring_reason": (
+                str(evaluation.get("reason")) if evaluation.get("reason") is not None else None
+            ),
+            "grading_status": "settled",
+        }
+    )
+    job["status"] = "settled"
+    job["verdict"] = verdict
+    session["scores"][mode] = int(is_correct)
+    if grading_status(session) == "complete":
+        session["total_score"] = int(session["scores"]["pair1"]) + int(session["scores"]["pair2"])
+
+
+async def recover_pending_formal_jobs() -> int:
+    pending_jobs = list_pending_stage9_formal_jobs()
+    for snapshot in pending_jobs:
+        schedule_formal_evaluation(
+            user_id=str(snapshot["operator_user_id"]),
+            session_id=str(snapshot["session_id"]),
+            run_id=str(snapshot["run_id"]),
+            job={
+                "jobId": str(snapshot["job_id"]),
+                "mode": str(snapshot["mode"]),
+                "transcript": str(snapshot["transcript"]),
+            },
+        )
+    return len(pending_jobs)
 
 
 def persist_runtime_snapshot(user_id: str, session: AbstractionSession) -> None:
@@ -392,8 +625,12 @@ def persist_runtime_snapshot(user_id: str, session: AbstractionSession) -> None:
                 "scores": session["scores"],
                 "answers": session["answers"],
                 "total_score": session["total_score"],
+                "runId": session["run_id"],
+                "formalJobs": session["formal_jobs"],
+                "gradingStatus": grading_status(session),
             }
         },
+        session_id=session["ad_test_session_id"],
     )
 
 
@@ -402,18 +639,25 @@ def persist_result_snapshot(user_id: str, session: AbstractionSession) -> None:
         user_id,
         9,
         {
-            "score": int(session["total_score"] or 0),
+            "score": session["total_score"],
             "maxScore": 2,
-            "scoringVersion": "stage9-llm-v1",
-            "example": build_mode_result(session, "practice", 0, "桔子和香蕉"),
+            "scoringVersion": "stage9-llm-v2",
             "items": [
-                build_mode_result(session, "pair1", 1, "钥匙和螺丝刀"),
+                build_mode_result(session, "pair1", 1, "锤子和螺丝刀"),
                 build_mode_result(session, "pair2", 2, "火柴和台灯"),
             ],
             "answers": session["answers"],
             "hintGiven": session["hint_given"],
             "totalScore": session["total_score"],
+            "runId": session["run_id"],
+            "gradingStatus": grading_status(session),
+            "pendingFormalJobs": [
+                job["jobId"]
+                for job in session["formal_jobs"].values()
+                if job.get("status") == "pending"
+            ],
         },
+        session_id=session["ad_test_session_id"],
         track_hint="trackA",
     )
 
@@ -425,41 +669,26 @@ def build_mode_result(
     label: str,
 ) -> dict:
     attempts = [item for item in session["answers"] if item["mode"] == mode]
-    score = 0
-    if mode == "pair1":
-        score = 1 if session["scores"]["pair1"] == 1 else 0
-    elif mode == "pair2":
-        score = 1 if session["scores"]["pair2"] == 1 else 0
+    raw_score = session["scores"].get(mode)
+    score = int(raw_score) if isinstance(raw_score, int) else None
     return {
         "index": index,
         "label": label,
         "acceptedAnswers": list(PAIR_CONFIG[mode]["accepted"]),
         "attempts": attempts,
-        "isCorrect": any(item["is_correct"] for item in attempts),
+        "isCorrect": score == 1 if score is not None else None,
         "score": score,
+        "gradingStatus": "complete" if score is not None else "pending",
     }
 
 
-async def call_llm(mode: Mode, transcript: str, hint_given: bool) -> dict[str, object]:
+async def call_llm(mode: Mode, transcript: str) -> dict[str, object]:
     from app.core.config import ARK_API_KEY, ARK_BASE_URL, ARK_MODEL
 
     if not ARK_API_KEY or not ARK_MODEL:
         return evaluate_transcript_locally(mode, transcript)
 
     import httpx
-
-    prompt_context = PAIR_PROMPT_CONTEXT[mode]
-    payload = json.dumps(
-        {
-            "mode": mode,
-            "pair_words": prompt_context["pair_words"],
-            "spoken_prompt": prompt_context["spoken_prompt"],
-            "hint_prompt": prompt_context["hint_prompt"] if hint_given else None,
-            "audio_transcript": transcript,
-            "hint_given": hint_given,
-        },
-        ensure_ascii=False,
-    )
 
     try:
         async with httpx.AsyncClient(timeout=30) as client:
@@ -472,55 +701,108 @@ async def call_llm(mode: Mode, transcript: str, hint_given: bool) -> dict[str, o
                 json={
                     "model": ARK_MODEL,
                     "messages": [
-                        {"role": "system", "content": LLM_SYSTEM_PROMPT},
-                        {"role": "user", "content": payload},
+                        {"role": "system", "content": LLM_VERDICT_PROMPTS[mode]},
+                        {"role": "user", "content": transcript},
                     ],
                     "temperature": 0,
-                    "max_tokens": 256,
+                    "max_tokens": 1,
                 },
             )
             response.raise_for_status()
         content = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
-        result = parse_llm_result(content)
-        if result["answer_type"] not in VALID_ANSWER_TYPES:
-            raise ValueError(f"invalid answer_type: {result['answer_type']}")
-        result["is_correct"] = result["answer_type"] == "correct"
-        return result
-    except Exception as exc:
-        print(f"[abstraction] LLM failed, fallback to local rules: {exc}")
+        verdict = parse_llm_verdict(content)
+        return {
+            "verdict": verdict,
+            "is_correct": verdict == "T",
+            "answer_type": "correct" if verdict == "T" else "wrong",
+            "evaluation_source": "llm",
+            "llm_raw_output": content,
+            "reason": None,
+        }
+    except Exception:
+        print("[abstraction] LLM failed, fallback to local rules")
         return evaluate_transcript_locally(mode, transcript)
 
 
-def parse_llm_result(content: str) -> dict[str, object]:
-    if "<report_facing>" in content:
-        match = re.search(r"<report_facing>\s*(\{.*?\})\s*</report_facing>", content, re.S)
-        json_text = match.group(1) if match else content
-    else:
-        json_text = content
-
-    payload = json.loads(json_text.strip())
-    answer_type = str(payload.get("answer_type") or "wrong")
-    return {
-        "is_correct": bool(payload.get("is_correct")),
-        "answer_type": answer_type if answer_type in VALID_ANSWER_TYPES else "wrong",
-    }
+def parse_llm_verdict(content: str) -> Literal["T", "F"]:
+    verdict = (content or "").strip()
+    if verdict not in {"T", "F"}:
+        raise ValueError(f"invalid stage9 verdict: {verdict!r}")
+    return verdict
 
 
 def evaluate_transcript_locally(mode: Mode, transcript: str) -> dict[str, object]:
     normalized = normalize_text(transcript)
     config = PAIR_CONFIG[mode]
 
+    if is_negated_or_prompt_echo(mode, normalized):
+        return {
+            "verdict": "F",
+            "is_correct": False,
+            "answer_type": "wrong",
+            "evaluation_source": "local_rule",
+            "llm_raw_output": None,
+            "reason": "回答是否定、问句或题干回声。",
+        }
     if contains_any(normalized, config["accepted"]):
-        return {"is_correct": True, "answer_type": "correct"}
+        return {
+            "verdict": "T",
+            "is_correct": True,
+            "answer_type": "correct",
+            "evaluation_source": "local_rule",
+            "llm_raw_output": None,
+            "reason": "命中本地可接受抽象类别。",
+        }
     if contains_any(normalized, config["too_concrete"]):
-        return {"is_correct": False, "answer_type": "too_concrete"}
+        return {
+            "verdict": "F",
+            "is_correct": False,
+            "answer_type": "too_concrete",
+            "evaluation_source": "local_rule",
+            "llm_raw_output": None,
+            "reason": "命中本地过于具体答案类别。",
+        }
     if contains_any(normalized, config["explicit_wrong"]):
-        return {"is_correct": False, "answer_type": "wrong"}
-    return {"is_correct": False, "answer_type": "wrong"}
+        return {
+            "verdict": "F",
+            "is_correct": False,
+            "answer_type": "wrong",
+            "evaluation_source": "local_rule",
+            "llm_raw_output": None,
+            "reason": "命中本地明确错误答案。",
+        }
+    return {
+        "verdict": "F",
+        "is_correct": False,
+        "answer_type": "wrong",
+        "evaluation_source": "local_rule",
+        "llm_raw_output": None,
+        "reason": "未命中本地可接受答案。",
+    }
 
 
 def normalize_text(text: str) -> str:
     return re.sub(r"\s+", "", (text or "").strip().lower())
+
+
+def is_negated_or_prompt_echo(mode: Mode, text: str) -> bool:
+    if not text:
+        return True
+    if any(marker in text for marker in ("不是", "不属于", "并非", "不算", "不像")):
+        return True
+    if "?" in text or "？" in text:
+        return True
+    if any(
+        marker in text
+        for marker in ("哪一类", "哪个类别", "什么类别", "共同点", "告诉我", "请回答")
+    ):
+        return True
+    pair_words = {
+        "practice": ("桔子", "香蕉"),
+        "pair1": ("锤子", "螺丝刀"),
+        "pair2": ("火柴", "台灯"),
+    }[mode]
+    return all(word in text for word in pair_words)
 
 
 def contains_any(text: str, candidates: object) -> bool:

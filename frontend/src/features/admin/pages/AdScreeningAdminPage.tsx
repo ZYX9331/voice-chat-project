@@ -9,6 +9,8 @@ import {
   fetchAdminAdSessionDetail,
   fetchAdminAdSessionReport,
   fetchAdminAdSessions,
+  overrideAdminAdStageScore,
+  setAdminAdReportLock,
   setAdminUnauthorizedHandler,
   type AdminAdPatient,
   type AdminAdSessionDetail,
@@ -18,6 +20,7 @@ import {
   formatStageScore,
   getMocaStageDrawingUrl,
   getMocaStageEvaluation,
+  getMocaStageManualOverride,
   getMocaStageReferenceImageUrl,
   getMocaStageScore,
   getStageAnswer,
@@ -42,8 +45,10 @@ import {
   saveReviewManualScores,
   type ReviewDraftSnapshot,
 } from "@features/admin/utils/reviewWorkflow";
+import { formatMocaScore, getMocaReportState } from "@features/admin/utils/mocaReportState";
 import { formatTimeLabel, resolveAudioUrl } from "@features/chat/utils/chatUtils";
 import type { AuthUser } from "@features/auth/api/authApi";
+import MocaAdminDrawingOverlay from "@features/admin/components/MocaAdminDrawingOverlay";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import "./AdScreeningAdminPage.css";
 
@@ -63,9 +68,11 @@ type AdminFinalReport = {
   scale?: {
     mocaExact?: {
       domainScores?: Record<string, unknown>;
-      total_30?: number;
-      totalWithEducation_30?: number;
+      total_30?: number | null;
+      totalWithEducation_30?: number | null;
       educationBonusApplied?: number;
+      isMoCAExact?: boolean;
+      gradingPendingStages?: number[];
     };
     mocaLike?: {
       domainScores?: Record<string, unknown>;
@@ -89,8 +96,9 @@ type AdminFinalReport = {
 type DomainScoreRow = {
   key: string;
   label: string;
-  score: number;
+  score: number | null;
   maxScore: number;
+  status: "complete" | "pending";
 };
 
 type ReportDraft = ReviewDraftSnapshot;
@@ -103,12 +111,14 @@ type StageReviewRow = {
   maxScore: number;
   answer: string;
   drawingUrl: string | null;
+  referenceImageUrl: string | null;
   uploads: NonNullable<AdminAdSessionDetail["audioUploads"]>;
   turns: ReturnType<typeof groupStageConversationTurns> extends Map<number, infer T>
     ? T
     : never;
   evaluation: ReturnType<typeof getMocaStageEvaluation>;
   result: Record<string, unknown> | null;
+  manualOverride: ReturnType<typeof getMocaStageManualOverride>;
   failedCriteriaCount: number;
 };
 
@@ -187,9 +197,19 @@ function getCompactLabel(value: string) {
   return value.replace(/\s*\/\s*/g, "/");
 }
 
-function toPercent(score: number, maxScore: number) {
+function toPercent(score: number | null, maxScore: number) {
+  if (score === null) return 0;
   if (maxScore <= 0) return 0;
   return Math.max(0, Math.min(100, Math.round((score / maxScore) * 100)));
+}
+
+function supportsBackendScoreOverride(stage: number) {
+  return stage >= 9 && stage <= 11;
+}
+
+function clampStageScore(value: number, maxScore: number, fallback: number) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(0, Math.min(maxScore, Math.round(value)));
 }
 
 function getScoreTone(percent: number) {
@@ -364,6 +384,7 @@ function buildDomainScoreRows(finalReport: AdminFinalReport | null): DomainScore
   const exact = asRecord(finalReport?.scale?.mocaExact?.domainScores);
   const like = asRecord(finalReport?.scale?.mocaLike?.domainScores);
   const partial = asRecord(finalReport?.scale?.mocaPartial?.domainScores);
+  const reportState = getMocaReportState(finalReport);
 
   const exactConfig: Array<[string, string, number]> = [
     ["visuospatialExecutive_5", "视空间 / 执行", 5],
@@ -379,8 +400,14 @@ function buildDomainScoreRows(finalReport: AdminFinalReport | null): DomainScore
     return exactConfig.map(([key, label, maxScore]) => ({
       key,
       label,
-      score: Number(exact[key] || 0),
+      score:
+        reportState.isPending && key === "abstraction_2"
+          ? null
+          : typeof exact[key] === "number"
+            ? exact[key]
+            : 0,
       maxScore,
+      status: reportState.isPending && key === "abstraction_2" ? "pending" : "complete",
     }));
   }
 
@@ -390,6 +417,7 @@ function buildDomainScoreRows(finalReport: AdminFinalReport | null): DomainScore
       label,
       score: Number(like[key] || 0),
       maxScore,
+      status: "complete",
     }));
   }
 
@@ -406,6 +434,7 @@ function buildDomainScoreRows(finalReport: AdminFinalReport | null): DomainScore
       label,
       score: Number(partial[key] || 0),
       maxScore,
+      status: "complete",
     }));
   }
 
@@ -447,6 +476,20 @@ function buildStructuredReportDraft(
   finalReport: AdminFinalReport | null,
   domainRows: DomainScoreRow[]
 ): ReportDraft {
+  const reportState = getMocaReportState(finalReport);
+  if (reportState.isPending) {
+    const signatureBaseTime = detail?.updatedAt || detail?.startedAt || new Date().toISOString();
+    return {
+      findings: "第 9 题抽象思维正在后台评分，MoCA 总分与教育加分后总分待定。",
+      impression: "自动评分尚未完成，暂不生成认知风险结论。",
+      recommendations: "待第 9 题评分完成后，再生成临床解读与转介建议。",
+      reviewer: detail?.operatorUserId || "",
+      doctorSignature: "",
+      departmentSeal: "",
+      signedDate: formatDateInputValue(signatureBaseTime),
+      signedTime: formatTimeInputValue(signatureBaseTime),
+    };
+  }
   const summary = (finalReport?.summary || "").trim();
   const flags = Array.isArray(finalReport?.flags) ? finalReport.flags : [];
   const exact = finalReport?.scale?.mocaExact;
@@ -459,7 +502,11 @@ function buildStructuredReportDraft(
     0;
   const educationYears = Number(asRecord(detail?.metadata)?.educationYears || 0);
   const weakRows = [...domainRows]
-    .sort((left, right) => left.score / left.maxScore - right.score / right.maxScore)
+    .sort(
+      (left, right) =>
+        (left.score ?? Number.POSITIVE_INFINITY) / left.maxScore -
+        (right.score ?? Number.POSITIVE_INFINITY) / right.maxScore
+    )
     .slice(0, 3);
   const weakSummary = weakRows
     .map((row) => `【${row.label}】${row.score}/${row.maxScore}分`)
@@ -491,7 +538,7 @@ function buildStructuredReportDraft(
 
   return {
     findings: [
-      `该患者 MoCA 总分 ${autoScore}/30，${educationYears > 0 && educationYears < 12 ? "适用教育年限加分规则。" : "未触发教育年限加分规则。"}`,
+      `该患者 MoCA 总分 ${autoScore}/30，${educationYears > 0 && educationYears <= 12 ? "适用教育年限加分规则。" : "未触发教育年限加分规则。"}`,
       weakSummary ? `各认知域评分结果如下：${weakSummary}。` : "",
       `综合系统提示：${summary || getOverallRiskSummary(autoScore)}`,
       flags.length > 0 ? `AI 核查提示：${flags.join("；")}` : "AI 核查提示：暂无额外 AI 核查提醒。",
@@ -531,6 +578,9 @@ export default function AdScreeningAdminPage({
   const [sessionMenuOpenFor, setSessionMenuOpenFor] = useState("");
   const [expandedPatientIds, setExpandedPatientIds] = useState<string[]>([]);
   const [manualStageScores, setManualStageScores] = useState<Record<number, number>>({});
+  const [manualScoreReasons, setManualScoreReasons] = useState<Record<number, string>>({});
+  const [savingManualScoreStage, setSavingManualScoreStage] = useState<number | null>(null);
+  const [savingReportLock, setSavingReportLock] = useState(false);
   const [activeTab, setActiveTab] = useState<ReviewTab>("overview");
   const [worklistFilter, setWorklistFilter] = useState<WorklistFilter>("all");
   const [reportDraft, setReportDraft] = useState<ReportDraft>({
@@ -653,20 +703,33 @@ export default function AdScreeningAdminPage({
   const isMocaSession = useMemo(() => isMocaBattery(detail), [detail]);
   const stageList = useMemo(() => getStageList(detail), [detail]);
   const finalReport = (detail?.results?.finalReport || null) as AdminFinalReport | null;
+  const mocaReportState = useMemo(() => getMocaReportState(finalReport), [finalReport]);
+  const isMocaReportPending = mocaReportState.isPending;
   const domainRows = useMemo(() => buildDomainScoreRows(finalReport), [finalReport]);
   const metadataRecord = useMemo(() => asRecord(detail?.metadata), [detail?.metadata]);
-  const manualOverrideCount = useMemo(
+  const reportLock = useMemo(
+    () => asRecord(asRecord(detail?.results)?.reportLock),
+    [detail?.results]
+  );
+  const isReportLocked = Boolean(reportLock?.locked);
+  const localManualOverrideCount = useMemo(
     () =>
       Object.keys(manualStageScores).filter((key) => {
         return Number.isFinite(Number(key));
       }).length,
     [manualStageScores]
   );
+  const backendManualOverrideCount = useMemo(
+    () => stageList.filter((stage) => Boolean(getMocaStageManualOverride(detail, stage))).length,
+    [detail, stageList]
+  );
+  const manualOverrideCount = localManualOverrideCount + backendManualOverrideCount;
 
   const automaticTotal = useMemo(() => {
     const exact = finalReport?.scale?.mocaExact;
     const like = finalReport?.scale?.mocaLike;
     const partial = finalReport?.scale?.mocaPartial;
+    if (isMocaReportPending) return null;
     if (typeof exact?.totalWithEducation_30 === "number") {
       return { score: exact.totalWithEducation_30, maxScore: 30, label: "MoCA 总分" };
     }
@@ -691,7 +754,7 @@ export default function AdScreeningAdminPage({
       };
     }
     return null;
-  }, [finalReport]);
+  }, [finalReport, isMocaReportPending]);
 
   const manualTotal = useMemo(() => {
     if (!isMocaSession) return 0;
@@ -702,15 +765,25 @@ export default function AdScreeningAdminPage({
   }, [detail, isMocaSession, manualStageScores, stageList]);
 
   const reportTotalScore = useMemo(() => {
-    if (manualOverrideCount > 0) return manualTotal;
-    return automaticTotal?.score || 0;
-  }, [automaticTotal?.score, manualOverrideCount, manualTotal]);
+    if (localManualOverrideCount > 0) return manualTotal;
+    return automaticTotal?.score ?? null;
+  }, [automaticTotal?.score, localManualOverrideCount, manualTotal]);
 
   const reportMaxScore = automaticTotal?.maxScore || 30;
   const reportInterpretation = useMemo(
-    () => getOverallInterpretation(reportTotalScore),
+    () =>
+      reportTotalScore === null
+        ? "待第 9 题评分完成"
+        : getOverallInterpretation(reportTotalScore),
     [reportTotalScore]
   );
+  const automaticTotalLabel = isMocaReportPending
+    ? "待定"
+    : automaticTotal
+      ? `${automaticTotal.score} / ${automaticTotal.maxScore}`
+      : "-";
+  const reportTotalLabel =
+    reportTotalScore === null ? "待定" : `${reportTotalScore} / ${reportMaxScore}`;
   const patientEducationLabel = useMemo(() => {
     const years = String(metadataRecord?.educationYears || "").trim();
     return years ? `${years}年` : "-";
@@ -745,10 +818,12 @@ export default function AdScreeningAdminPage({
         maxScore: baseScore.maxScore,
         answer: getStageAnswer(detail, uploadsByStage, stage),
         drawingUrl: getMocaStageDrawingUrl(detail, stage),
+        referenceImageUrl: getMocaStageReferenceImageUrl(detail, stage),
         uploads,
         turns: stageConversationTurns.get(stage) || [],
         evaluation,
         result: getStageResult(detail, stage),
+        manualOverride: getMocaStageManualOverride(detail, stage),
         failedCriteriaCount,
       };
     });
@@ -774,8 +849,10 @@ export default function AdScreeningAdminPage({
   }, [finalReport?.flags, stageRows]);
 
   const weakestDomainRow = useMemo(() => {
-    if (domainRows.length === 0) return null;
-    return [...domainRows].sort((left, right) => {
+    const scoredRows = domainRows.filter((row) => row.score !== null);
+    if (scoredRows.length === 0) return null;
+    return [...scoredRows].sort((left, right) => {
+      if (left.score === null || right.score === null) return 0;
       return left.score / left.maxScore - right.score / right.maxScore;
     })[0] || null;
   }, [domainRows]);
@@ -811,7 +888,10 @@ export default function AdScreeningAdminPage({
     return [...stageCards, ...reportCards].slice(0, 6);
   }, [finalReport?.flags, finalReport?.summary, reportDraft.findings, stageRows]);
 
-  const radarRows = useMemo(() => domainRows.slice(0, 7), [domainRows]);
+  const radarRows = useMemo(
+    () => (isMocaReportPending ? [] : domainRows.slice(0, 7)),
+    [domainRows, isMocaReportPending]
+  );
   const radarPolygons = useMemo(
     () => getRadarPolygons(4, 150, 98, radarRows.length || 7),
     [radarRows.length]
@@ -895,8 +975,16 @@ export default function AdScreeningAdminPage({
     [radarRows]
   );
   const interpretationCopy = useMemo(() => {
+    if (reportTotalScore === null) {
+      return "第 9 题抽象思维正在后台评分，总分与风险解读待定。";
+    }
     const weakRows = [...domainRows]
-      .sort((left, right) => left.score / left.maxScore - right.score / right.maxScore)
+      .filter((row) => row.score !== null)
+      .sort(
+        (left, right) =>
+          (left.score ?? Number.POSITIVE_INFINITY) / left.maxScore -
+          (right.score ?? Number.POSITIVE_INFINITY) / right.maxScore
+      )
       .slice(0, 2);
     const weakSummary = weakRows
       .map((row) => `${getCompactLabel(row.label)} ${row.score}/${row.maxScore}`)
@@ -938,6 +1026,7 @@ export default function AdScreeningAdminPage({
 
   useEffect(() => {
     setManualStageScores({});
+    setManualScoreReasons({});
   }, [selectedSessionId]);
 
   useEffect(() => {
@@ -1154,6 +1243,10 @@ export default function AdScreeningAdminPage({
 
   const queueReferral = useCallback(() => {
     if (!detail) return;
+    if (isMocaReportPending) {
+      setError("第 9 题正在评分，暂不能生成风险结论或转介任务。");
+      return;
+    }
     persistReviewWorkspace("manual");
     const scoreSummary =
       manualOverrideCount > 0
@@ -1178,6 +1271,7 @@ export default function AdScreeningAdminPage({
     automaticTotal,
     currentUser?.username,
     detail,
+    isMocaReportPending,
     manualOverrideCount,
     manualTotal,
     persistReviewWorkspace,
@@ -1240,6 +1334,95 @@ export default function AdScreeningAdminPage({
     },
     []
   );
+
+  const saveManualScoreOverride = useCallback(
+    async (stage: number, score: number, reason: string) => {
+      if (!detail?.sessionId) return;
+      if (isReportLocked) {
+        setError("报告已锁定，请先解锁后再修改覆盖分。");
+        return;
+      }
+      const trimmedReason = reason.trim();
+      if (!trimmedReason) {
+        setError("请填写人工覆盖理由。");
+        return;
+      }
+      setSavingManualScoreStage(stage);
+      setError("");
+      try {
+        const updated = await overrideAdminAdStageScore(
+          detail.sessionId,
+          stage,
+          score,
+          trimmedReason
+        );
+        setDetail(updated);
+        setManualStageScores((current) => {
+          const next = { ...current };
+          delete next[stage];
+          return next;
+        });
+        setManualScoreReasons((current) => {
+          const next = { ...current };
+          delete next[stage];
+          return next;
+        });
+        setSessions((current) =>
+          current.map((item) =>
+            item.sessionId === updated.sessionId
+              ? {
+                  ...item,
+                  updatedAt: updated.updatedAt,
+                  stage: updated.stage,
+                  isActive: updated.isActive,
+                  resultCount: updated.resultCount,
+                }
+              : item
+          )
+        );
+        setStatusMessage(`已保存 Stage ${stage} 人工覆盖分。`);
+      } catch (saveError: unknown) {
+        setError(getErrorMessage(saveError, "人工覆盖分保存失败。"));
+      } finally {
+        setSavingManualScoreStage(null);
+      }
+    },
+    [detail?.sessionId, isReportLocked]
+  );
+
+  const toggleReportLock = useCallback(async () => {
+    if (!detail?.sessionId) return;
+    const nextLocked = !isReportLocked;
+    const defaultReason = nextLocked ? "复核完成，锁定报告" : "需要继续复核修订";
+    const reason = window.prompt(nextLocked ? "请输入锁定原因" : "请输入解锁原因", defaultReason);
+    const trimmedReason = (reason || "").trim();
+    if (!trimmedReason) return;
+
+    setSavingReportLock(true);
+    setError("");
+    try {
+      const updated = await setAdminAdReportLock(detail.sessionId, nextLocked, trimmedReason);
+      setDetail(updated);
+      setSessions((current) =>
+        current.map((item) =>
+          item.sessionId === updated.sessionId
+            ? {
+                ...item,
+                updatedAt: updated.updatedAt,
+                stage: updated.stage,
+                isActive: updated.isActive,
+                resultCount: updated.resultCount,
+              }
+            : item
+        )
+      );
+      setStatusMessage(nextLocked ? "报告已锁定。" : "报告已解锁，可继续复核。");
+    } catch (lockError: unknown) {
+      setError(getErrorMessage(lockError, nextLocked ? "报告锁定失败。" : "报告解锁失败。"));
+    } finally {
+      setSavingReportLock(false);
+    }
+  }, [detail?.sessionId, isReportLocked]);
 
   const openStageReference = useCallback(
     (flag: OverviewFlagCard) => {
@@ -1350,7 +1533,7 @@ export default function AdScreeningAdminPage({
         <button type="button" onClick={printReport} disabled={!detail}>
           打印报告
         </button>
-        <button type="button" onClick={queueReferral} disabled={!detail}>
+        <button type="button" onClick={queueReferral} disabled={!detail || isMocaReportPending}>
           发送给转介医生
         </button>
         <button
@@ -1639,21 +1822,30 @@ export default function AdScreeningAdminPage({
               <div className="review-admin-score-hero">
                 <div className="review-admin-score-hero-main">
                   <span className="review-admin-score-label">
-                    {manualOverrideCount > 0 ? "人工总分" : automaticTotal?.label || "筛查结果"}
+                    {isMocaReportPending && manualOverrideCount === 0
+                      ? "评分状态"
+                      : manualOverrideCount > 0
+                        ? "人工总分"
+                        : automaticTotal?.label || "筛查结果"}
                   </span>
                   <div className="review-admin-score-hero-value">
                     <strong>
-                      {manualOverrideCount > 0
+                      {isMocaReportPending && manualOverrideCount === 0
+                        ? "待定"
+                        : manualOverrideCount > 0
                         ? manualTotal
                         : automaticTotal
                           ? automaticTotal.score
                           : "-"}
                     </strong>
                     <span>
-                      /
-                      {manualOverrideCount > 0
-                        ? automaticTotal?.maxScore || 30
-                        : automaticTotal?.maxScore || "-"}
+                      {isMocaReportPending && manualOverrideCount === 0
+                        ? ""
+                        : `/${
+                            manualOverrideCount > 0
+                              ? automaticTotal?.maxScore || 30
+                              : automaticTotal?.maxScore || "-"
+                          }`}
                     </span>
                   </div>
                 </div>
@@ -1880,13 +2072,15 @@ export default function AdScreeningAdminPage({
                                 {row.key.includes("delayedRecall") ? " ↓" : ""}
                               </div>
                               <div className="review-admin-proto-domain-track">
-                                <div
-                                  className={`review-admin-proto-domain-fill ${getScoreTone(percent)}`}
-                                  style={{ width: `${percent}%` }}
-                                />
+                                {row.status === "complete" ? (
+                                  <div
+                                    className={`review-admin-proto-domain-fill ${getScoreTone(percent)}`}
+                                    style={{ width: `${percent}%` }}
+                                  />
+                                ) : null}
                               </div>
                               <div className={`review-admin-proto-domain-score ${row.key.includes("delayedRecall") ? "alert" : ""}`}>
-                                {row.score}/{row.maxScore}
+                                {formatMocaScore(row.score, row.maxScore)}
                               </div>
                             </div>
                           );
@@ -1905,7 +2099,9 @@ export default function AdScreeningAdminPage({
                     <div className="review-admin-proto-body">
                       <div className="review-admin-summary-grid">
                         <div className="review-admin-summary-card">
-                          <div className="review-admin-summary-number danger">{reportTotalScore}</div>
+                          <div className="review-admin-summary-number danger">
+                            {reportTotalScore ?? "待定"}
+                          </div>
                           <div className="review-admin-summary-label">AI总分 / {reportMaxScore}</div>
                           <div className="review-admin-summary-sub danger">{reportInterpretation}</div>
                         </div>
@@ -1916,7 +2112,7 @@ export default function AdScreeningAdminPage({
                         </div>
                         <div className="review-admin-summary-card">
                           <div className="review-admin-summary-number success">
-                            {weakestDomainRow ? weakestDomainRow.score : "-"}
+                            {weakestDomainRow?.score ?? "-"}
                           </div>
                           <div className="review-admin-summary-label">
                             最弱域：{weakestDomainRow ? getCompactLabel(weakestDomainRow.label) : "-"}
@@ -2045,7 +2241,7 @@ export default function AdScreeningAdminPage({
               </div>
             ) : null}
 
-            {false && detail && activeTab === "overview" ? (
+            {detail && activeTab === "overview" ? (
               <div className="review-admin-overview-grid">
                 <div className="review-admin-card">
                   <div className="review-admin-card-head">评分概览</div>
@@ -2055,9 +2251,7 @@ export default function AdScreeningAdminPage({
                         <strong>
                           {manualOverrideCount > 0
                             ? `${manualTotal}/${automaticTotal?.maxScore || 30}`
-                            : automaticTotal
-                              ? `${automaticTotal?.score || 0}/${automaticTotal?.maxScore || 30}`
-                              : "-"}
+                            : automaticTotalLabel}
                         </strong>
                         <span>当前总分</span>
                       </div>
@@ -2147,6 +2341,15 @@ export default function AdScreeningAdminPage({
                     typeof manualStageScores[row.stage] === "number"
                       ? manualStageScores[row.stage]
                       : row.score;
+                  const canPersistOverride =
+                    isMocaSession && supportsBackendScoreOverride(row.stage);
+                  const canEditOverride = canPersistOverride && !isReportLocked;
+                  const overrideReason =
+                    manualScoreReasons[row.stage] ?? row.manualOverride?.reason ?? "";
+                  const isSavingOverride = savingManualScoreStage === row.stage;
+                  const recordingCount = row.uploads.filter(
+                    (upload) => Boolean(upload.playbackUrl || upload.publicUrl)
+                  ).length;
                   return (
                     <section
                       className="review-admin-stage-section"
@@ -2168,15 +2371,33 @@ export default function AdScreeningAdminPage({
                                 min={0}
                                 max={row.maxScore}
                                 value={manualScore}
+                                disabled={!canEditOverride}
                                 onChange={(event) => {
                                   const next = Number(event.target.value);
                                   setManualStageScores((current) => ({
                                     ...current,
-                                    [row.stage]: Number.isFinite(next) ? next : row.score,
+                                    [row.stage]: clampStageScore(next, row.maxScore, row.score),
                                   }));
                                 }}
                               />
                               <span>/ {row.maxScore}</span>
+                              {canPersistOverride ? (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !canEditOverride || isSavingOverride || !overrideReason.trim()
+                                  }
+                                  onClick={() =>
+                                    void saveManualScoreOverride(
+                                      row.stage,
+                                      manualScore,
+                                      overrideReason
+                                    )
+                                  }
+                                >
+                                  {isSavingOverride ? "保存中..." : "保存覆盖"}
+                                </button>
+                              ) : null}
                             </>
                           ) : (
                             <strong>{row.scoreLabel}</strong>
@@ -2188,52 +2409,136 @@ export default function AdScreeningAdminPage({
                         <div className="review-admin-stage-copy">
                           <div className="review-admin-stage-meta">
                             <span>{row.scoreLabel}</span>
-                            <span>录音 {row.uploads.length}</span>
+                            <span>录音 {recordingCount}</span>
                             {row.failedCriteriaCount > 0 ? (
                               <span className="review-admin-stage-flag">
                                 待复核 {row.failedCriteriaCount}
                               </span>
                             ) : null}
                           </div>
+                          {canPersistOverride ? (
+                            <div className="review-admin-manual-override-panel">
+                              {isReportLocked ? (
+                                <div className="review-admin-manual-override-summary">
+                                  报告已锁定，解锁后才能修改覆盖分。
+                                </div>
+                              ) : null}
+                              <div className="review-admin-manual-override-summary">
+                                {row.manualOverride ? (
+                                  <span>
+                                    已覆盖：原分 {row.manualOverride.originalScore}，当前{" "}
+                                    {row.manualOverride.overrideScore}；操作者{" "}
+                                    {row.manualOverride.operatorUsername ||
+                                      row.manualOverride.operatorUserId ||
+                                      "-"}
+                                    ，时间 {formatTimeLabel(row.manualOverride.updatedAt) || "-"}
+                                  </span>
+                                ) : (
+                                  <span>尚未保存人工覆盖分。</span>
+                                )}
+                              </div>
+                              <label className="review-admin-manual-override-reason">
+                                <span>覆盖理由</span>
+                                <textarea
+                                  rows={2}
+                                  value={overrideReason}
+                                  placeholder="例如：复听录音后确认答案应给分 / 自动 ASR 识别有误"
+                                  onChange={(event) =>
+                                    setManualScoreReasons((current) => ({
+                                      ...current,
+                                      [row.stage]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </label>
+                            </div>
+                          ) : null}
                           <div className="review-admin-stage-answer">
                             <strong>作答摘要</strong>
                             <p>{row.answer}</p>
                           </div>
 
-                          {row.turns.length > 0 ? (
-                            <div className="review-admin-turn-list">
-                              {row.turns.map((turn, index) => (
-                                <div className="review-admin-turn-item" key={`turn-${row.stage}-${index}`}>
-                                  <div>
-                                    <strong>患者</strong>
-                                    <p>{turn.userText || "（空白）"}</p>
-                                    {turn.userAudioUrl ? (
-                                      <audio controls src={resolveAudioUrl(turn.userAudioUrl)} />
+                          {row.turns.length > 0 || row.uploads.length > 0 ? (
+                            row.stage >= 9 ? (
+                              <details className="review-admin-conversation-details">
+                                <summary>
+                                  查看患者作答记录（{row.turns.length || row.uploads.length} 条）
+                                </summary>
+                                {row.turns.length > 0 ? (
+                                  <div className="review-admin-turn-list">
+                                    {row.turns.map((turn, index) => (
+                                      <div className="review-admin-turn-item" key={`turn-${row.stage}-${index}`}>
+                                        <div>
+                                          <strong>{turn.userLabel || `患者第 ${index + 1} 次作答`}</strong>
+                                          <p>{turn.userText || "（空白）"}</p>
+                                          {turn.userAudioUrl ? (
+                                            <audio controls src={resolveAudioUrl(turn.userAudioUrl)} />
+                                          ) : turn.historicalTranscriptOnly ? (
+                                            <p className="review-admin-history-note">
+                                              历史作答仅保留转写，原始录音当时未留存。
+                                            </p>
+                                          ) : null}
+                                        </div>
+                                        {turn.assistantText ? (
+                                          <div>
+                                            <strong>系统</strong>
+                                            <p>{turn.assistantText}</p>
+                                          </div>
+                                        ) : null}
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="review-admin-upload-list">
+                                    {row.uploads.map((upload, index) => (
+                                      <div className="review-admin-upload-item" key={upload.id || `${row.stage}-${index}`}>
+                                        {upload.playbackUrl || upload.publicUrl ? (
+                                          <audio
+                                            controls
+                                            src={resolveAudioUrl(upload.playbackUrl || upload.publicUrl)}
+                                          />
+                                        ) : null}
+                                        <p>{upload.transcript || "暂无转写"}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </details>
+                            ) : row.turns.length > 0 ? (
+                              <div className="review-admin-turn-list">
+                                {row.turns.map((turn, index) => (
+                                  <div className="review-admin-turn-item" key={`turn-${row.stage}-${index}`}>
+                                    <div>
+                                      <strong>患者</strong>
+                                      <p>{turn.userText || "（空白）"}</p>
+                                      {turn.userAudioUrl ? (
+                                        <audio controls src={resolveAudioUrl(turn.userAudioUrl)} />
+                                      ) : null}
+                                    </div>
+                                    {turn.assistantText ? (
+                                      <div>
+                                        <strong>系统</strong>
+                                        <p>{turn.assistantText}</p>
+                                      </div>
                                     ) : null}
                                   </div>
-                                  {turn.assistantText ? (
-                                    <div>
-                                      <strong>系统</strong>
-                                      <p>{turn.assistantText}</p>
-                                    </div>
-                                  ) : null}
-                                </div>
-                              ))}
-                            </div>
-                          ) : row.uploads.length > 0 ? (
-                            <div className="review-admin-upload-list">
-                              {row.uploads.map((upload, index) => (
-                                <div className="review-admin-upload-item" key={upload.id || `${row.stage}-${index}`}>
-                                  {upload.playbackUrl || upload.publicUrl ? (
-                                    <audio
-                                      controls
-                                      src={resolveAudioUrl(upload.playbackUrl || upload.publicUrl)}
-                                    />
-                                  ) : null}
-                                  <p>{upload.transcript || "暂无转写"}</p>
-                                </div>
-                              ))}
-                            </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="review-admin-upload-list">
+                                {row.uploads.map((upload, index) => (
+                                  <div className="review-admin-upload-item" key={upload.id || `${row.stage}-${index}`}>
+                                    {upload.playbackUrl || upload.publicUrl ? (
+                                      <audio
+                                        controls
+                                        src={resolveAudioUrl(upload.playbackUrl || upload.publicUrl)}
+                                      />
+                                    ) : null}
+                                    <p>{upload.transcript || "暂无转写"}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            )
                           ) : null}
 
                           {row.evaluation ? (
@@ -2242,7 +2547,7 @@ export default function AdScreeningAdminPage({
                                 <div
                                   className={`review-admin-criteria-item ${
                                     criterion.passed ? "passed" : "failed"
-                                  }`}
+                                  }${criterion.tone ? ` tone-${criterion.tone}` : ""}`}
                                   key={`${row.stage}-criterion-${index}`}
                                 >
                                   <strong>{criterion.label}</strong>
@@ -2253,11 +2558,13 @@ export default function AdScreeningAdminPage({
                           ) : null}
                         </div>
 
-                        {row.drawingUrl ? (
-                          <div className="review-admin-stage-artifact">
-                            <img src={row.drawingUrl} alt={`阶段 ${row.stage} 作图`} />
-                          </div>
-                        ) : null}
+                        <MocaAdminDrawingOverlay
+                          stage={row.stage}
+                          title={row.title}
+                          referenceImageUrl={row.referenceImageUrl}
+                          drawingUrl={row.drawingUrl}
+                          drawingArtifact={row.result?.drawingArtifact}
+                        />
                       </div>
 
                       <details className="review-admin-raw-details">
@@ -2294,6 +2601,31 @@ export default function AdScreeningAdminPage({
                       >
                         下一例
                       </button>
+                      {isMocaSession ? (
+                        <div
+                          className={`review-admin-report-lock ${
+                            isReportLocked ? "locked" : ""
+                          }`}
+                        >
+                          <span>
+                            {isReportLocked ? "报告已锁定" : "报告未锁定"}
+                            {reportLock?.updatedAt
+                              ? ` · ${formatTimeLabel(String(reportLock.updatedAt))}`
+                              : ""}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void toggleReportLock()}
+                            disabled={savingReportLock}
+                          >
+                            {savingReportLock
+                              ? "处理中..."
+                              : isReportLocked
+                                ? "解锁报告"
+                                : "锁定报告"}
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="review-admin-card">
@@ -2335,11 +2667,7 @@ export default function AdScreeningAdminPage({
                             <span>MoCA 总分（AI）</span>
                             <input
                               className="review-admin-score-input ai"
-                              value={
-                                automaticTotal
-                                  ? `${automaticTotal.score} / ${automaticTotal.maxScore}`
-                                  : "-"
-                              }
+                              value={automaticTotalLabel}
                               readOnly
                             />
                           </label>
@@ -2347,7 +2675,7 @@ export default function AdScreeningAdminPage({
                             <span>医生核查后总分</span>
                             <input
                               className="review-admin-score-input doctor"
-                              value={`${reportTotalScore} / ${reportMaxScore}`}
+                              value={reportTotalLabel}
                               readOnly
                             />
                           </label>
@@ -2415,7 +2743,8 @@ export default function AdScreeningAdminPage({
                       <div className="review-admin-card-body compact">
                         {domainRows.map((row) => {
                           const percent = toPercent(row.score, row.maxScore);
-                          const isWeakest = row.score / row.maxScore <= 0.45;
+                          const isWeakest =
+                            row.score !== null && row.score / row.maxScore <= 0.45;
                           return (
                             <div
                               className={`review-admin-report-score-row ${isWeakest ? "alert" : ""}`}
@@ -2423,20 +2752,22 @@ export default function AdScreeningAdminPage({
                             >
                               <span>{row.label}</span>
                               <div className="review-admin-report-score-bar">
-                                <div
-                                  className={`review-admin-report-score-fill ${getScoreTone(percent)}`}
-                                  style={{ width: `${percent}%` }}
-                                />
+                                {row.status === "complete" ? (
+                                  <div
+                                    className={`review-admin-report-score-fill ${getScoreTone(percent)}`}
+                                    style={{ width: `${percent}%` }}
+                                  />
+                                ) : null}
                               </div>
                               <strong>
-                                {row.score}/{row.maxScore}
+                                {formatMocaScore(row.score, row.maxScore)}
                               </strong>
                             </div>
                           );
                         })}
                         <div className="review-admin-report-total-card">
                           <div className="review-admin-report-total-score">
-                            {reportTotalScore} / {reportMaxScore}
+                            {reportTotalLabel}
                           </div>
                           <div className="review-admin-report-total-label">{reportInterpretation}</div>
                         </div>
@@ -2473,7 +2804,7 @@ export default function AdScreeningAdminPage({
                           </tbody>
                         </table>
                         <div className="review-admin-reference-note">
-                          * 受教育年限小于 12 年时可加 1 分修正
+                          * 受教育年限小于等于 12 年时可加 1 分修正
                         </div>
                       </div>
                     </div>
@@ -2600,9 +2931,7 @@ export default function AdScreeningAdminPage({
                         <span>自动总分</span>
                         <input
                           value={
-                            automaticTotal
-                              ? `${automaticTotal.score} / ${automaticTotal.maxScore}`
-                              : "-"
+                            automaticTotalLabel
                           }
                           readOnly
                         />

@@ -31,7 +31,7 @@ def build_manifest_record(
     raw_audio_path: str,
     normalized_audio_path: str,
     transcript_text: str | None,
-    transcript_source: str = "auc",
+    transcript_source: str = "sauc",
     transcript_status: str = "ok",
     session_title: str | None = None,
     initiative_context: str | None = None,

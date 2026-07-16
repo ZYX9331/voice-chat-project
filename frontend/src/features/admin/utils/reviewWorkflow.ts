@@ -104,6 +104,8 @@ export function formatWorkflowClock(value: Date) {
 }
 
 export function buildReviewCaseCode(detail: AdminAdSessionDetail | null) {
+  const explicitCode = String(detail?.screeningCode || "").trim();
+  if (explicitCode) return explicitCode;
   if (!detail?.sessionId) return "-";
   const date = detail.startedAt ? new Date(detail.startedAt) : null;
   const validDate = date && !Number.isNaN(date.getTime()) ? date : null;

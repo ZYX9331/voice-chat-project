@@ -51,6 +51,31 @@ export type StartAdTestSessionMetadata = {
   notes?: string;
 };
 
+export type OperatorStartPrefill = Pick<
+  StartAdTestSessionMetadata,
+  "testEnvironment" | "orientationLocationName" | "orientationLocationCity"
+>;
+
+export async function getOperatorStartPrefill(): Promise<OperatorStartPrefill> {
+  ensureBackendAvailable();
+
+  const res = await fetch(`${API_BASE}/api/v1/ad-test/operator-start-prefill`, {
+    method: "GET",
+    headers: { ...getAuthHeaders() },
+  });
+
+  if (res.status === 401) {
+    throw new Error("Your session expired. Please log in again.");
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to load ad test start prefill: ${res.status} ${text}`);
+  }
+
+  const data = (await res.json()) as { prefill?: OperatorStartPrefill };
+  return data.prefill || {};
+}
+
 export async function startAdTestSession(
   userId: string,
   metadata: StartAdTestSessionMetadata = {}
@@ -239,7 +264,17 @@ export async function submitAdTestAudioInBackground(payload: {
   sessionId?: string;
   promptMode?: "screening" | "companion";
   systemPromptOverride?: string;
+  interactionMode?: "serial_sevens";
+  transcriptText?: string;
+  transcriptSource?: "sauc_realtime";
   submissionMeta?: Record<string, unknown>;
+  segmentMeta?: Array<{
+    segmentIndex: number;
+    segmentStartAt: number;
+    segmentEndAt: number | null;
+    stopReason: string;
+    isSystemInterrupted: boolean;
+  }>;
 }): Promise<void> {
   ensureBackendAvailable();
 
@@ -249,8 +284,22 @@ export async function submitAdTestAudioInBackground(payload: {
   formData.append("promptMode", payload.promptMode || "screening");
   formData.append("systemPromptOverride", payload.systemPromptOverride || "");
   formData.append("stage", String(payload.stage));
+  if (payload.interactionMode) {
+    formData.append("interactionMode", payload.interactionMode);
+  }
+  if (payload.transcriptSource) {
+    formData.append("transcriptText", payload.transcriptText || "");
+  } else if (payload.transcriptText) {
+    formData.append("transcriptText", payload.transcriptText);
+  }
+  if (payload.transcriptSource) {
+    formData.append("transcriptSource", payload.transcriptSource);
+  }
   if (payload.submissionMeta) {
     formData.append("submissionMeta", JSON.stringify(payload.submissionMeta));
+  }
+  if (payload.segmentMeta) {
+    formData.append("segmentMeta", JSON.stringify(payload.segmentMeta));
   }
   if (payload.sessionId) {
     formData.append("sessionId", payload.sessionId);

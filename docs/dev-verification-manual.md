@@ -22,7 +22,6 @@ C:\Users\ZYX\project\voice-chat-project
 
 ```text
 前端: http://127.0.0.1:5173
-开发直达筛查题: http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001&battery=moca-8.3-mandarin
 后端 Swagger: http://127.0.0.1:8001/docs
 后端健康检查: http://127.0.0.1:8001/health
 ```
@@ -36,10 +35,10 @@ cd C:\Users\ZYX\project\voice-chat-project\backend
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\run_dev.ps1 -Reload
 ```
 
-`backend/run_dev.ps1` 最后实际执行的是：
+`backend/run_dev.ps1` 是 Windows 本机开发脚本，最后实际执行的是：
 
 ```powershell
-python -m uvicorn main:app --host 0.0.0.0 --port 8001 --reload
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env --reload
 ```
 
 前端：
@@ -100,8 +99,8 @@ $env:SMOKE_EXTERNAL="1"
 
 用 Elements 验证“按钮到底能不能点”：
 
-1. 打开 `http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001&battery=moca-8.3-mandarin`。
-2. 在 Elements 里选中 `Dev 下一题` 或 `播放/重播当前提示语`。
+1. 正常登录后打开 `http://127.0.0.1:5173/ad-test` 并开始筛查。
+2. 在 Elements 里选中 `播放/重播当前提示语`。
 3. 看按钮是否有 `disabled` 属性。
 4. 看是否被别的元素覆盖：在 Console 里临时运行：
 
@@ -412,13 +411,7 @@ npm run lint
 - `TTS_APP_ID`
 - `TTS_ACCESS_TOKEN`
 
-前端示例在 `frontend/.env.example`：
-
-```text
-VITE_API_BASE=https://your-backend-ngrok-url
-```
-
-本地开发时，`frontend/src/shared/config.ts` 里 `API_BASE` 默认为空字符串，浏览器请求 `/api/...`，再由 Vite proxy 转到 `http://127.0.0.1:8001`。
+前端不需要 API 地址环境变量。`frontend/src/shared/config.ts` 的 `API_BASE` 固定为空字符串，浏览器请求同源路径，再由 Vite proxy 转到本机 `http://127.0.0.1:8001` 或由 Pages Function 转到生产后端。
 
 这就是为什么业务代码里不应该到处写死：
 
@@ -429,42 +422,10 @@ fetch("http://127.0.0.1:8001/api/...")
 正确套路：
 
 - 本地：`API_BASE=""`，走 Vite proxy。
-- 临时公网：`VITE_API_BASE=https://your-backend-ngrok-url`。
-- 后端 CORS：用 `ALLOW_ORIGINS=https://your-frontend-url`。
-- 生产：前端和后端地址由部署环境配置，不写死在组件里。
+- 生产：`API_BASE=""`，走同源 Pages Function；`BACKEND_ORIGIN` 只在 Cloudflare Pages Secret 中配置。
+- 后端 CORS：仅在确有跨域调用时通过 `ALLOW_ORIGINS` 显式配置。
 
-## 10. AD 筛查开发直达 URL
-
-为了不用每次登录、开始筛查、一路跳题，本项目现在支持开发直达：
-
-```text
-http://127.0.0.1:5173/dev/ad-test?stage=6&patientId=10001&battery=moca-8.3-mandarin
-```
-
-参数：
-
-- `stage=6`：打开第 6 题。
-- `patientId=10001`：显示用患者 ID，不走正式存储。
-- `battery=moca-8.3-mandarin`：题库。
-
-这个入口在 `frontend/src/app/App.tsx` 注册。具体逻辑在 `AdTestPage.tsx`：
-
-- 不要求登录。
-- 不写 intake draft。
-- 不上传音频。
-- URL 会随着 `Dev 上一题` / `Dev 下一题` 更新。
-- 刷新后仍停留在当前题。
-
-验证方式：
-
-1. 打开上面的 URL。
-2. 点击 `Dev 下一题`，URL 应该变成 `stage=7`，页面应显示第 7 题。
-3. 点击浏览器刷新，仍然是第 7 题。
-4. 点击 `播放/重播当前提示语`，按钮应命中自身，不应被底部录音按钮覆盖。
-
-这个入口是开发补丁，正式上线前要从路由和页面逻辑里删掉或用严格环境开关保护。
-
-## 11. 一次完整排查的推荐顺序
+## 10. 一次完整排查的推荐顺序
 
 以“Stage 9 说完后没有跳下一题”为例：
 

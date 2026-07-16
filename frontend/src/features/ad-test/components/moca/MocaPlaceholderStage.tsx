@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import VoiceRecordButton from "@features/ad-test/components/VoiceRecordButton";
 import { useMocaPromptFlowController } from "@features/ad-test/hooks/useMocaPromptFlowController";
+import { useRealtimeAsrRecorderBridge } from "@features/ad-test/hooks/useRealtimeAsrRecorderBridge";
 import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
+import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGuideCard";
 import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
 import type {
   AdTestAudioReadyHandler,
@@ -45,8 +47,11 @@ export default function MocaPlaceholderStage({
   disabled = false,
 }: MocaPlaceholderStageProps) {
   const [trialIndex, setTrialIndex] = useState(0);
+  const onStageCompleteRef = useRef(onStageComplete);
+  onStageCompleteRef.current = onStageComplete;
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
+  const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
 
   const trialSequence = useMemo(() => {
     if (!twoTrials) return [];
@@ -115,11 +120,12 @@ export default function MocaPlaceholderStage({
 
     startFlow(trialSequence, {
       autoStartRecordingOnEnd: trialIndex < 2,
-      onSequenceEnd: trialIndex === 2 ? onStageComplete : undefined,
+      onSequenceEnd:
+        trialIndex === 2 ? () => onStageCompleteRef.current() : undefined,
     });
 
     return cancelFlow;
-  }, [cancelFlow, onStageComplete, startFlow, trialIndex, trialSequence, twoTrials]);
+  }, [cancelFlow, startFlow, trialIndex, trialSequence, twoTrials]);
 
   useEffect(() => subscribeTransientAudioStop(cancelFlow), [cancelFlow]);
 
@@ -127,28 +133,28 @@ export default function MocaPlaceholderStage({
     stopTransientAudioPlayback();
     cancelFlow();
     if (!twoTrials) {
-      await onAudioReady(audioBlob, { shouldAdvanceStage: true });
+      await onAudioReady(audioBlob, {
+        shouldAdvanceStage: true,
+        transcriptText: realtimeAsr.getRealtimeTranscript(),
+        transcriptSource: "sauc_realtime",
+      });
       return;
     }
     await onAudioReady(audioBlob, {
       shouldAdvanceStage: false,
       advanceImmediately: true,
+      transcriptText: realtimeAsr.getRealtimeTranscript(),
+      transcriptSource: "sauc_realtime",
     });
     setTrialIndex((prev) => prev + 1);
   }
-
-  const trialLabels = ["第 1 次测试", "第 2 次测试", "测试结束"];
-  const trialDescriptions = [
-    "请重复您听到的词语",
-    "请再一次重复您听到的词语",
-    "请记住这些词，测试最后会再问您",
-  ];
 
   return (
     <MocaStageFrame
       stage={stage}
       title={title}
       totalStages={MOCA_TOTAL_STAGES}
+      compact
       description={description}
       footer={
         trialIndex < 2 ? (
@@ -160,24 +166,13 @@ export default function MocaPlaceholderStage({
             autoStart
             autoStartTrigger={autoStartCount}
             variant="wechatTap"
+            onRecorderStreamStart={realtimeAsr.onRecorderStreamStart}
+            onRecorderStreamStop={realtimeAsr.onRecorderStreamStop}
           />
         ) : null
       }
     >
-      <div className="flex min-h-[30vh] flex-col items-center justify-center gap-3">
-        {twoTrials ? (
-          <>
-            <p className="text-[28px] font-bold leading-snug text-slate-800">
-              {trialLabels[trialIndex]}
-            </p>
-            <p className="text-2xl font-medium leading-relaxed text-slate-700">
-              {isPromptBusy ? "正在播放指导语，请仔细听..." : trialDescriptions[trialIndex]}
-            </p>
-          </>
-        ) : (
-          <p className="text-2xl font-medium text-slate-700">请听指导语后开始回答</p>
-        )}
-      </div>
+      <MocaPromptGuideCard isPromptPlaying={isPromptBusy} />
     </MocaStageFrame>
   );
 }

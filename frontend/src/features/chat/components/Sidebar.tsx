@@ -1,24 +1,39 @@
-﻿﻿import type { MouseEvent } from "react";
+﻿﻿﻿﻿import type { MouseEvent } from "react";
 import type { SessionMeta } from "@features/chat/types/chat";
+import { useEffect, useRef } from "react";
 import {
   History,
   Mic,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Settings,
   Sparkles,
+  X,
 } from "lucide-react";
 
 type SidebarProps = {
   sessions: SessionMeta[];
+  totalSessions: number;
   sessionsLoading: boolean;
+  historyQuery: string;
   currentSessionId: string;
   isUploading: boolean;
   collapsed: boolean;
+  historyFocusToken: number;
+  voiceActive: boolean;
+  voiceDisabled: boolean;
+  initiativeEnabled: boolean;
+  initiativeDisabled?: boolean;
+  settingsActive: boolean;
   onToggleCollapse: () => void;
   onOpenSettings: () => void;
   onNewChat: () => void;
+  onOpenHistory: () => void;
+  onHistoryQueryChange: (value: string) => void;
+  onVoiceAction: () => void;
+  onToggleInitiative: () => void;
   onOpenSession: (id: string) => void;
   onDeleteSession: (e: MouseEvent<HTMLButtonElement>, id: string) => void;
   formatTimeLabel: (value?: string) => string;
@@ -26,17 +41,37 @@ type SidebarProps = {
 
 export default function Sidebar({
   sessions,
+  totalSessions,
   sessionsLoading,
+  historyQuery,
   currentSessionId,
   isUploading,
   collapsed,
+  historyFocusToken,
+  voiceActive,
+  voiceDisabled,
+  initiativeEnabled,
+  initiativeDisabled = false,
+  settingsActive,
   onToggleCollapse,
   onOpenSettings,
   onNewChat,
+  onOpenHistory,
+  onHistoryQueryChange,
+  onVoiceAction,
+  onToggleInitiative,
   onOpenSession,
   onDeleteSession,
   formatTimeLabel,
 }: SidebarProps) {
+  const trimmedHistoryQuery = historyQuery.trim();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (collapsed || historyFocusToken <= 0) return;
+    searchInputRef.current?.focus();
+  }, [collapsed, historyFocusToken]);
+
   function handleHistoryBlankClick(event: MouseEvent<HTMLDivElement>) {
     if (event.target !== event.currentTarget) return;
     onToggleCollapse();
@@ -96,7 +131,7 @@ export default function Sidebar({
             <button
               type="button"
               className="rail-btn"
-              onClick={onToggleCollapse}
+              onClick={onOpenHistory}
               title="历史"
               aria-label="历史"
             >
@@ -149,6 +184,26 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-section-title">历史会话</div>
+      <div className="sidebar-search" role="search">
+        <Search size={15} strokeWidth={2.1} aria-hidden="true" />
+        <input
+          ref={searchInputRef}
+          value={historyQuery}
+          onChange={(event) => onHistoryQueryChange(event.target.value)}
+          placeholder="输入 2 个字搜索历史"
+          aria-label="搜索历史会话"
+        />
+        {trimmedHistoryQuery ? (
+          <button
+            type="button"
+            className="sidebar-search-clear"
+            onClick={() => onHistoryQueryChange("")}
+            aria-label="清空历史搜索"
+          >
+            <X size={14} strokeWidth={2.2} />
+          </button>
+        ) : null}
+      </div>
 
       <div
         className="session-list session-list-collapse-zone"
@@ -157,8 +212,10 @@ export default function Sidebar({
       >
         {sessionsLoading ? (
           <div className="sidebar-empty">正在加载历史记录…</div>
-        ) : sessions.length === 0 ? (
+        ) : totalSessions === 0 ? (
           <div className="sidebar-empty">还没有历史会话</div>
+        ) : sessions.length === 0 ? (
+          <div className="sidebar-empty">没有匹配的历史会话</div>
         ) : (
           sessions.map((item) => {
             const active = item.id === currentSessionId;
@@ -192,19 +249,43 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-footer">
-        <button type="button" className="footer-chip">
+        <button
+          type="button"
+          className={`footer-chip ${voiceActive ? "active" : ""}`}
+          onClick={onVoiceAction}
+          disabled={voiceDisabled}
+          aria-pressed={voiceActive}
+          title={voiceActive ? "结束当前录音" : "开始语音输入"}
+        >
           <Mic size={15} strokeWidth={2.1} />
-          <span>语音</span>
+          <span>{voiceActive ? "录音中" : "语音"}</span>
         </button>
-        <button type="button" className="footer-chip">
+        <button
+          type="button"
+          className={`footer-chip ${initiativeEnabled ? "active" : ""}`}
+          onClick={onToggleInitiative}
+          disabled={initiativeDisabled}
+          aria-pressed={initiativeEnabled}
+          title={initiativeEnabled ? "关闭主动陪聊" : "开启主动陪聊"}
+        >
           <Sparkles size={15} strokeWidth={2.1} />
           <span>主动陪聊</span>
         </button>
-        <button type="button" className="footer-chip">
+        <button
+          type="button"
+          className={`footer-chip ${!collapsed || trimmedHistoryQuery ? "active" : ""}`}
+          onClick={onOpenHistory}
+          title="展开历史并搜索会话"
+        >
           <History size={15} strokeWidth={2.1} />
           <span>历史</span>
         </button>
-        <button type="button" className="footer-chip" onClick={onOpenSettings}>
+        <button
+          type="button"
+          className={`footer-chip ${settingsActive ? "active" : ""}`}
+          onClick={onOpenSettings}
+          title="打开陪伴设置"
+        >
           <Settings size={15} strokeWidth={2.1} />
           <span>设置</span>
         </button>

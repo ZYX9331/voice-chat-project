@@ -43,6 +43,7 @@ export type AdminAdPatient = {
 
 export type AdminAdSessionMeta = {
   sessionId: string;
+  screeningCode?: string;
   title?: string;
   patientId: string;
   operatorUserId?: string;
@@ -80,6 +81,9 @@ export type AdminAdSessionDetail = AdminAdSessionMeta & {
     publicUrl?: string;
     playbackUrl?: string;
     transcript?: string;
+    submissionLabel?: string;
+    submissionKind?: string;
+    historicalTranscriptOnly?: boolean;
     assistantReply?: string;
     quality?: {
       status?: string;
@@ -259,6 +263,41 @@ export async function fetchAdminAdSessionReport(sessionId: string) {
   return adminJsonRequest<AdminAdSessionReport>(
     `/admin/ad-test/sessions/${sessionId}/report`,
     "load AD session report"
+  );
+}
+
+export async function overrideAdminAdStageScore(
+  sessionId: string,
+  stage: number,
+  overrideScore: number,
+  reason: string
+) {
+  if (FRONTEND_ONLY) {
+    assertNotFrontendOnly("Frontend-only mode has no AD screening records.");
+  }
+  return adminJsonRequest<{ ok?: boolean } & AdminAdSessionDetail>(
+    `/admin/ad-test/sessions/${encodeURIComponent(sessionId)}/stages/${stage}/score-override`,
+    "override AD stage score",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overrideScore, reason }),
+    }
+  );
+}
+
+export async function setAdminAdReportLock(sessionId: string, locked: boolean, reason: string) {
+  if (FRONTEND_ONLY) {
+    assertNotFrontendOnly("Frontend-only mode has no AD screening records.");
+  }
+  return adminJsonRequest<{ ok?: boolean } & AdminAdSessionDetail>(
+    `/admin/ad-test/sessions/${encodeURIComponent(sessionId)}/report-lock`,
+    locked ? "lock AD report" : "unlock AD report",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ locked, reason }),
+    }
   );
 }
 

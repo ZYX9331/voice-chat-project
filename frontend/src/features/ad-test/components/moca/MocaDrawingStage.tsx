@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   getAssessmentBankAssetUrl,
   saveDrawingStageResult,
@@ -28,13 +28,8 @@ type MocaDrawingStageProps = {
   autoPlayAudioUrl: string;
   onAutoPlayHandled: () => void;
   onStageComplete: () => void;
-  onPrevStage?: () => void;
   disabled?: boolean;
 };
-
-function getVisibleTaskHeading(stage: TestStage) {
-  return `第 ${stage} 题`;
-}
 
 const TRAIL_FLASH_TIMELINE = [
   { id: "digit-one", startMs: 11000, durationMs: 2000, cx: 92, cy: 24, r: 18 },
@@ -75,7 +70,6 @@ export default function MocaDrawingStage({
   autoPlayAudioUrl,
   onAutoPlayHandled,
   onStageComplete,
-  onPrevStage,
   disabled = false,
 }: MocaDrawingStageProps) {
   const task = useMemo<MocaDrawingTaskConfig | null>(() => getMocaDrawingTask(stage), [stage]);
@@ -91,6 +85,9 @@ export default function MocaDrawingStage({
   const cueTimersRef = useRef<number[]>([]);
   const retryTimerRef = useRef<number | null>(null);
   const retryCountRef = useRef(0);
+  const startPromptPlaybackRef = useRef<(target: string, clearAutoPlay?: boolean) => (() => void) | void>(
+    () => {}
+  );
   const {
     unlockAudio,
     dismissAudioAutoplayBlocked,
@@ -154,7 +151,7 @@ export default function MocaDrawingStage({
           retryTimerRef.current = window.setTimeout(() => {
             const latest = lastPromptAudioUrlRef.current.trim();
             if (!latest) return;
-            void startPromptPlayback(latest, clearAutoPlay);
+            void startPromptPlaybackRef.current(latest, clearAutoPlay);
           }, 350);
           return;
         }
@@ -164,6 +161,10 @@ export default function MocaDrawingStage({
       },
     });
   }
+
+  useLayoutEffect(() => {
+    startPromptPlaybackRef.current = startPromptPlayback;
+  });
 
   useEffect(() => {
     const target = (autoPlayAudioUrl || "").trim();
@@ -175,7 +176,7 @@ export default function MocaDrawingStage({
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-    return startPromptPlayback(target, true);
+    return startPromptPlaybackRef.current(target, true);
   }, [
     autoPlayAudioUrl,
     dismissAudioAutoplayBlocked,
@@ -195,23 +196,14 @@ export default function MocaDrawingStage({
     };
   }, []);
 
-  if (!task) {
-    return (
-      <section className="moca-task-shell">
-        <div className="moca-task-card">
-          <p className="moca-task-error">当前 MoCA 题目配置缺失。</p>
-        </div>
-      </section>
-    );
-  }
-
   const resolvedTask = task;
-  const assetUrl = resolvedTask.backgroundAssetPath
+  const assetUrl = resolvedTask?.backgroundAssetPath
     ? getAssessmentBankAssetUrl(battery, resolvedTask.backgroundAssetPath)
     : "";
-  const needsEmbeddedBackground = resolvedTask.backgroundMode === "overlay" && !!assetUrl;
+  const needsEmbeddedBackground = resolvedTask?.backgroundMode === "overlay" && !!assetUrl;
   const backgroundPlacement = useMemo(() => {
     if (
+      !resolvedTask ||
       resolvedTask.backgroundMode !== "overlay" ||
       !assetUrl ||
       !resolvedTask.backgroundSourceWidth ||
@@ -229,20 +221,18 @@ export default function MocaDrawingStage({
   }, [
     assetUrl,
     resolvedTask,
-    resolvedTask.canvasHeight,
-    resolvedTask.canvasWidth,
   ]);
   const viewportContract = useMemo<DrawingViewportContract>(
     () => ({
-      canvasWidth: resolvedTask.canvasWidth,
-      canvasHeight: resolvedTask.canvasHeight,
+      canvasWidth: resolvedTask?.canvasWidth ?? 0,
+      canvasHeight: resolvedTask?.canvasHeight ?? 0,
       background: backgroundPlacement,
     }),
-    [backgroundPlacement, resolvedTask.canvasHeight, resolvedTask.canvasWidth]
+    [backgroundPlacement, resolvedTask]
   );
 
   const trailBackgroundLayer =
-    stage === 1 && backgroundPlacement ? (
+    stage === 1 && resolvedTask && backgroundPlacement ? (
       <svg
         viewBox={`0 0 ${resolvedTask.canvasWidth} ${resolvedTask.canvasHeight}`}
         preserveAspectRatio="none"
@@ -324,6 +314,18 @@ export default function MocaDrawingStage({
     };
   }, [assetUrl, needsEmbeddedBackground]);
 
+  if (!resolvedTask) {
+    return (
+      <section className="moca-task-shell">
+        <div className="moca-task-card">
+          <p className="moca-task-error">当前 MoCA 题目配置缺失。</p>
+        </div>
+      </section>
+    );
+  }
+
+  const taskForRender = resolvedTask;
+
   async function handleSaveAndContinue() {
     if (!artifact || disabled || isSaving) return;
     setIsSaving(true);
@@ -331,11 +333,11 @@ export default function MocaDrawingStage({
     try {
       await saveDrawingStageResult({
         stage,
-        taskId: resolvedTask.taskId,
-        taskName: resolvedTask.title,
-        taskType: resolvedTask.taskType,
+        taskId: taskForRender.taskId,
+        taskName: taskForRender.title,
+        taskType: taskForRender.taskType,
         battery,
-        promptText: resolvedTask.promptText,
+        promptText: taskForRender.promptText,
         drawing: artifact,
       });
       onStageComplete();
@@ -349,20 +351,11 @@ export default function MocaDrawingStage({
   return (
     <section className="moca-task-shell">
       <div className="moca-task-card">
-        <header className="moca-task-header">
-          <div>
-            <div className="moca-task-index">MoCA 8.3 · 第 {stage} 题</div>
-            <h2>{getVisibleTaskHeading(stage)}</h2>
-            <p>请听指导语后作答。</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="moca-task-badge">
-              <span>{stage}</span>
-              <small>/ 3</small>
-            </div>
-          </div>
+        <header className="moca-participant-baseplate-header">
+          <div className="moca-task-index">MoCA 8.3 · 第 {stage} 题</div>
+          <h3>第 {stage} 题</h3>
+          <p>请听指导语后作答。</p>
         </header>
-
         <div
           className={`moca-task-body ${resolvedTask.backgroundMode === "example" ? "with-example" : ""}`}
         >
@@ -395,16 +388,6 @@ export default function MocaDrawingStage({
 
         <footer className="moca-task-footer">
           <div className="moca-task-actions">
-            {stage > 1 && onPrevStage ? (
-              <button
-                type="button"
-                className="moca-task-prev"
-                onClick={onPrevStage}
-                disabled={disabled || isSaving}
-              >
-                上一题
-              </button>
-            ) : null}
             <button
               type="button"
               className="moca-task-submit"

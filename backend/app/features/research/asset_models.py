@@ -14,5 +14,5 @@ class ResearchAssetContext:
     session_title: str | None
     transcript_text: str | None
     stored_path: Path
-    transcript_source: str = "auc"
+    transcript_source: str = "sauc"
     transcript_status: str = "ok"

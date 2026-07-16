@@ -21,6 +21,7 @@ backend/data/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/.wrangler/
 
 # Env
 .env
@@ -38,4 +39,9 @@ ngrok-v3-stable-windows-amd64/
 backend/*.log
 
 # Secrets
-backend/.secrets/
+.secrets/
+
+# Local databases outside the protected backend/data/ directory
+*.sqlite
+*.sqlite3
+*.db

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 type EditableStageScoreProps = {
   score: number;
@@ -23,12 +23,6 @@ export default function EditableStageScore({
   const isEditable = typeof onScoreChange === "function";
   const [isEditing, setIsEditing] = useState(false);
   const [draftScore, setDraftScore] = useState(String(score));
-
-  useEffect(() => {
-    if (!isEditing) {
-      setDraftScore(String(score));
-    }
-  }, [isEditing, score]);
 
   const commitScore = () => {
     if (!onScoreChange) {

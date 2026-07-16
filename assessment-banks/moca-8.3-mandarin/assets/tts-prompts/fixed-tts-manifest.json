@@ -158,20 +158,26 @@
   {
     "id": "abstraction-question-1",
     "filenameStem": "09-abstraction-question-1",
-    "title": "9. 抽象思维：正式题 1",
+    "title": "9. 抽象思维：练习题（不计分，播放）",
     "text": "我告诉你两个词语，请告诉我，它们属于哪一类。桔子，香蕉。"
   },
   {
     "id": "abstraction-question-2",
     "filenameStem": "09-abstraction-question-2",
-    "title": "9. 抽象思维：正式题 2",
+    "title": "9. 抽象思维：正式题 1",
     "text": "现在您觉得，锤子和螺丝刀。"
   },
   {
     "id": "abstraction-question-3",
     "filenameStem": "09-abstraction-question-3",
-    "title": "9. 抽象思维：正式题 3",
+    "title": "9. 抽象思维：正式题 2",
     "text": "哦，火柴和台灯。"
+  },
+  {
+    "id": "abstraction-example-correct",
+    "filenameStem": "09-abstraction-example-correct",
+    "title": "9. 抽象思维：练习答对反馈",
+    "text": "对的，它们都是水果。"
   },
   {
     "id": "abstraction-hint",
@@ -183,7 +189,7 @@
     "id": "abstraction-example-reveal",
     "filenameStem": "09-abstraction-example-reveal",
     "title": "9. 抽象思维：揭示答案",
-    "text": "它们都属于水果，对吧"
+    "text": "它们也都是水果，对吧。"
   },
   {
     "id": "delayed-recall",

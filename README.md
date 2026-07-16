@@ -36,14 +36,13 @@
 
 ## 环境变量说明
 - 完整示例见 `.env.example`。
-- AUC（语音识别）：`VOLC_APP_ID`、`VOLC_ACCESS_TOKEN`、`NGROK_PUBLIC_URL`。
+- AUC（语音识别）：`VOLC_APP_ID`、`VOLC_ACCESS_TOKEN`。
 - Ark（文本模型）：`ARK_API_KEY`、`ARK_MODEL`、`ARK_BASE_URL`、`ARK_SYSTEM_PROMPT`（可覆盖默认系统提示词）。
 - TTS：`TTS_APP_ID`、`TTS_ACCESS_TOKEN`、`TTS_RESOURCE_ID`、`TTS_VOICE_TYPE`、`TTS_UNI_URL`。
 - 音频与跨域：`FFMPEG_BIN`、`ALLOW_ORIGINS`。
 
 ## Vite 代理说明
-- 已在 `frontend/vite.config.ts` 里配置代理，前端通过 Vite 将以下路径转发到 `http://127.0.0.1:8001`：
-- `/chat`、`/sessions`、`/tts`、`/audio`、`/download`、`/health`、`/audio-registry`、`/api/v1`、`/admin`、`/research`。
+- 已在 `frontend/vite.config.ts` 里配置代理。前缀清单由 `frontend/src/shared/apiProxyPrefixes.ts` 统一维护，并由 Vite 与 Pages Function 共用，所有请求都转发到本机 `http://127.0.0.1:8001`。
 
 ## 后端模块结构
 - `backend/main.py`：兼容入口，重新导出 `backend/app/main.py`
@@ -72,69 +71,8 @@ npm run dev
 http://127.0.0.1:5173
 ```
 
-### 使用 ngrok 开放给他人访问
-适用场景：临时把本机开发环境开放到公网，让其他人通过浏览器访问当前前端页面。
-
-前提：
-- 后端已启动并监听 `8001`。
-- 前端已启动并监听 `5173`。
-- `frontend/vite.config.ts` 中已允许外部 host，并通过 Vite 代理把 API 请求转发到 `http://127.0.0.1:8001`。
-- 电脑需要保持开机、联网，前端、后端和 ngrok 进程都不能关闭。
-
-首次使用如果本机没有 ngrok，可先安装：
-```powershell
-winget install --id Ngrok.Ngrok -e
-```
-
-如果 ngrok 要求登录或配置 token，到 ngrok 官网获取 authtoken 后执行：
-```powershell
-ngrok config add-authtoken <你的_ngrok_authtoken>
-```
-
-开放前端服务：
-```powershell
-ngrok http 5173
-```
-
-启动后，终端里会出现类似下面的公网地址：
-```text
-Forwarding  https://xxxx.ngrok-free.app -> http://localhost:5173
-```
-
-把 `https://...` 这个地址发给别人即可。别人第一次打开时可能会看到 ngrok 的提示页，点击继续访问即可。
-
-验证公网访问：
-```powershell
-curl.exe -L https://xxxx.ngrok-free.app/
-curl.exe -L https://xxxx.ngrok-free.app/health
-```
-
-如果 `ngrok http 5173` 已在后台运行，可用下面命令查看当前公网地址：
-```powershell
-Invoke-RestMethod http://127.0.0.1:4040/api/tunnels
-```
-
-停止对外开放：
-```powershell
-Get-Process ngrok -ErrorAction SilentlyContinue | Stop-Process
-```
-
-### 筛查页开发调试：指定起始题号
-- 仅在前端开发环境下生效，即使用 `npm run dev` 启动时可用。
-- 用法是在筛查页地址后追加 `debugStage` 参数，然后再点击“开始筛查”。
-- 系统会在会话启动成功后，按当前题库直接进入指定题号。
-
-示例：
-
-```text
-http://127.0.0.1:5173/ad-test?debugStage=2
-```
-
-说明：
-- `MoCA-8.3-Mandarin` 当前只支持前 3 题，因此会自动限制在 `1~3`。
-- `AD-Voice-7` 题库会自动限制在 `1~7`。
-- 非法值会被忽略，例如 `0`、负数、非数字字符串。
-- 生产构建下不生效，避免污染正式流程。
+### 对外演示与生产访问
+本机开发服务器只用于本机验证，不对外开放端口。对外入口固定为 `https://voxsense.pages.dev`；前端 API 始终保持同源，由 Pages Function 使用 Cloudflare Secret `BACKEND_ORIGIN` 转发到后端。不得将后端裸 IP、ngrok、临时 Tunnel 地址或 `VITE_API_BASE` 写入前端代码、构建配置或公开文档。
 
 ## Smoke Test
 在仓库根目录运行：
@@ -148,7 +86,7 @@ $env:SMOKE_BASE_URL="http://127.0.0.1:8001"
 ```
 
 ## 本地启动与最小联调步骤
-1. 启动后端（8001）：`uvicorn main:app --host 0.0.0.0 --port 8001 --reload`。
-2. 启动前端（5173）：`npm install` 后 `npm run dev`。
+1. 在 `backend` 启动后端：`python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env --reload`。
+2. 在 `frontend` 启动前端：`npm.cmd run dev`。
 3. 打开 `http://127.0.0.1:5173`，发送文本或语音消息，确认流式回复与 TTS 播放。
 4. 如需最小回归验证，运行 `backend/smoke_test.ps1`。

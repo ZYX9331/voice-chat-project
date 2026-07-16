@@ -2,12 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   getAssessmentBankAssetUrl,
+  getOperatorStartPrefill,
   startAdTestSession,
   submitAdTestAudioInBackground,
+  type OperatorStartPrefill,
   type StartAdTestSessionMetadata,
 } from "@features/ad-test/api/adTestApi";
 import AdTestContainer from "@features/ad-test/components/AdTestContainer";
 import MocaCompletionStage from "@features/ad-test/components/moca/MocaCompletionStage";
+import MocaLlmDialogueDrawer from "@features/ad-test/components/moca/MocaLlmDialogueDrawer";
 import { getStageAudioAssetNames } from "@features/ad-test/components/moca/mocaStageConfig";
 import {
   MOCA_FIXED_STAGE_AUDIO as MOCA_FIXED_STAGE_AUDIO_RUNTIME,
@@ -15,10 +18,16 @@ import {
   MOCA_STAGE_META as MOCA_STAGE_META_RUNTIME,
 } from "@features/ad-test/components/moca/mocaStageConfig";
 import { useAdTestStage } from "@features/ad-test/hooks/useAdTestStage";
+import { useLlmDialogue } from "@features/ad-test/hooks/useLlmDialogue";
+import {
+  getSystemAssignedParticipantId,
+  isSelfAssessmentRole,
+} from "@features/ad-test/utils/participantIdPolicy";
 import type {
   AdTestAudioReadyOptions,
   TestBattery,
 } from "@features/ad-test/types/adTest";
+import type { LlmDialogueStage } from "@features/ad-test/types/llmDialogue";
 import { useTtsPlayback } from "@features/chat/hooks/useTtsPlayback";
 import { useSessionState } from "@features/chat/hooks/useSessionState";
 import { useAudioChat } from "@features/chat/hooks/useAudioChat";
@@ -43,6 +52,11 @@ import {
   clearPreheatedAudioCache,
 } from "@shared/audio/preheatedAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
+import { useBackendCapabilities } from "@shared/runtime/backendCapabilitiesContext";
+import {
+  SHOW_MOCA_DEBUG_SKIP,
+  SHOW_MOCA_LLM_DIALOGUE,
+} from "@shared/devMode";
 import { getErrorMessage } from "@shared/errorUtils";
 import { DEFAULT_SCREENING_PROMPT, DEFAULT_COMPANION_PROMPT } from "@shared/prompts";
 import {
@@ -152,13 +166,6 @@ const TEMP_DISABLE_AD_TEST_AUDIO_UPLOAD = false;
 const MOCA_STAGE_AUDIO_DELAY_MS = 500;
 const MOCA_STAGE1_AUDIO_DELAY_MS = 1000;
 const BASELINE_STAGE_AUDIO_DELAY_MS = 2000;
-const DEBUG_STAGE_QUERY_KEY = "debugStage";
-const DEV_STAGE_QUERY_KEY = "stage";
-const DEV_PATIENT_QUERY_KEY = "patientId";
-const DEV_BATTERY_QUERY_KEY = "battery";
-const DEBUG_STAGE_AUTO_PATIENT_ID = "10001";
-const ENABLE_DEV_STAGE_DIRECT_URL = true;
-const HIDE_DEBUG_STAGE_SKIP_FOR_DEMO = true;
 const BASELINE_FIXED_STAGE_AUDIO: Record<number, string> = {
   1: getAssessmentBankAssetUrl("ad-voice-7-baseline", "tts-audio/stage1-greeting.mp3"),
   2: getAssessmentBankAssetUrl("ad-voice-7-baseline", "tts-audio/stage2-guidance.mp3"),
@@ -264,30 +271,85 @@ const EMPTY_START_METADATA: StartAdTestSessionMetadata = {
   nativeLanguage: "",
   testBattery: AD_TEST_BATTERY_CURRENT,
   hearingVisionNote: "",
-  testEnvironment: "",
-  orientationLocationName: "",
-  orientationLocationCity: "",
+  testEnvironment: "安静诊室",
+  orientationLocationName: "记忆门诊",
+  orientationLocationCity: "海南三亚",
   consentRecording: false,
   notes: "",
 };
 
-function buildResetStartMetadata(
-  current: StartAdTestSessionMetadata,
-  options?: { preserveOrientationDefaults?: boolean }
-): StartAdTestSessionMetadata {
-  if (!options?.preserveOrientationDefaults) {
-    return { ...EMPTY_START_METADATA };
-  }
+const OPERATOR_START_PREFILL_DEFAULTS: Required<OperatorStartPrefill> = {
+  testEnvironment: "安静诊室",
+  orientationLocationName: "记忆门诊",
+  orientationLocationCity: "海南三亚",
+};
 
+const SELF_ASSESSMENT_START_PREFILL_DEFAULTS: Required<OperatorStartPrefill> = {
+  testEnvironment: "线上自测",
+  orientationLocationName: "个人居所",
+  orientationLocationCity: "海南三亚",
+};
+
+function normalizeOperatorStartPrefill(
+  values: OperatorStartPrefill | null | undefined
+): Required<OperatorStartPrefill> {
   return {
-    ...EMPTY_START_METADATA,
-    orientationLocationName: current.orientationLocationName || "",
-    orientationLocationCity: current.orientationLocationCity || "",
+    testEnvironment:
+      values?.testEnvironment?.trim() || OPERATOR_START_PREFILL_DEFAULTS.testEnvironment,
+    orientationLocationName:
+      values?.orientationLocationName?.trim() ||
+      OPERATOR_START_PREFILL_DEFAULTS.orientationLocationName,
+    orientationLocationCity:
+      values?.orientationLocationCity?.trim() ||
+      OPERATOR_START_PREFILL_DEFAULTS.orientationLocationCity,
   };
 }
 
+function applyOperatorStartPrefill(
+  metadata: StartAdTestSessionMetadata,
+  prefill: OperatorStartPrefill | null | undefined
+): StartAdTestSessionMetadata {
+  return {
+    ...metadata,
+    ...normalizeOperatorStartPrefill(prefill),
+  };
+}
+
+function buildResetStartMetadata(
+  prefill: OperatorStartPrefill | null | undefined
+): StartAdTestSessionMetadata {
+  return applyOperatorStartPrefill({ ...EMPTY_START_METADATA }, prefill);
+}
+
+function omitOperatorStartPrefill(
+  metadata: StartAdTestSessionMetadata
+): StartAdTestSessionMetadata {
+  const draftMetadata = { ...metadata };
+  delete draftMetadata.testEnvironment;
+  delete draftMetadata.orientationLocationName;
+  delete draftMetadata.orientationLocationCity;
+  return draftMetadata;
+}
+
+function getIntakeDraftStorageKey(userId: string | null | undefined) {
+  const normalizedUserId = userId?.trim();
+  if (!normalizedUserId) return null;
+  return `${AD_TEST_INTAKE_DRAFT_KEY}:${encodeURIComponent(normalizedUserId)}`;
+}
+
+function getMocaStartMetadataError(metadata: StartAdTestSessionMetadata) {
+  const battery = metadata.testBattery || AD_TEST_BATTERY_CURRENT;
+  if (battery !== "moca-8.3-mandarin") return "";
+  if (!metadata.orientationLocationName?.trim()) {
+    return "开始 MoCA 8.3 前，请先填写定向题地点名称。";
+  }
+  if (!metadata.orientationLocationCity?.trim()) {
+    return "开始 MoCA 8.3 前，请先填写定向题所在城市。";
+  }
+  return "";
+}
+
 type IntakeDraft = {
-  patientId: string;
   metadata: StartAdTestSessionMetadata;
 };
 
@@ -299,63 +361,24 @@ function getBatteryEstimatedDurationLabel(battery: TestBattery) {
   return "\u7ea6 8-12 \u5206\u949f";
 }
 
-function readRequestedDebugStage(totalStages: number) {
-  if (!isDevStageDirectUrl() || typeof window === "undefined") {
-    return null;
-  }
-  const params = new URLSearchParams(window.location.search);
-  const rawValue =
-    params.get(DEV_STAGE_QUERY_KEY) || params.get(DEBUG_STAGE_QUERY_KEY);
-  if (!rawValue && window.location.pathname === "/dev/ad-test") {
-    return 1;
-  }
-  const parsed = Number(rawValue);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    return null;
-  }
-  return Math.min(parsed, totalStages);
-}
-
-function resolveDebugStage(totalStages: number) {
-  return readRequestedDebugStage(totalStages) ?? 1;
-}
-
-function readDevPatientId() {
-  if (!ENABLE_DEV_STAGE_DIRECT_URL || typeof window === "undefined") {
-    return DEBUG_STAGE_AUTO_PATIENT_ID;
-  }
-  const value = new URLSearchParams(window.location.search)
-    .get(DEV_PATIENT_QUERY_KEY)
-    ?.trim();
-  return value || DEBUG_STAGE_AUTO_PATIENT_ID;
-}
-
-function readDevBattery(): TestBattery {
-  if (!ENABLE_DEV_STAGE_DIRECT_URL || typeof window === "undefined") {
-    return AD_TEST_BATTERY_CURRENT;
-  }
-  const value = new URLSearchParams(window.location.search).get(DEV_BATTERY_QUERY_KEY);
-  if (value === AD_TEST_BATTERY_BASELINE || value === AD_TEST_BATTERY_CURRENT) {
-    return value;
-  }
-  return AD_TEST_BATTERY_CURRENT;
-}
-
-function isDevStageDirectUrl() {
-  if (!ENABLE_DEV_STAGE_DIRECT_URL || typeof window === "undefined") {
-    return false;
-  }
-  const params = new URLSearchParams(window.location.search);
-  return (
-    window.location.pathname === "/dev/ad-test" ||
-    params.has(DEV_STAGE_QUERY_KEY) ||
-    params.has(DEBUG_STAGE_QUERY_KEY)
-  );
-}
-
-
 export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
+  const capabilities = useBackendCapabilities();
+  const canUseAudioChat =
+    !capabilities.isLoading &&
+    capabilities.hasChatModel &&
+    capabilities.hasSaucEnv;
   const navigate = useNavigate();
+  const isSelfAssessmentUser = isSelfAssessmentRole(currentUser?.role);
+  const canViewLlmDialogue =
+    SHOW_MOCA_LLM_DIALOGUE &&
+    (import.meta.env.DEV || currentUser?.role === "clinician" || currentUser?.role === "admin");
+  const selfAssessmentPatientId = getSystemAssignedParticipantId(
+    currentUser?.role,
+    currentUser?.id
+  );
+  const startPrefillDefaults = isSelfAssessmentUser
+    ? SELF_ASSESSMENT_START_PREFILL_DEFAULTS
+    : OPERATOR_START_PREFILL_DEFAULTS;
   const {
     coarsePointer,
     dismissAudioAutoplayBlocked,
@@ -368,18 +391,23 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const [activeBattery, setActiveBattery] = useState<TestBattery>(AD_TEST_BATTERY_CURRENT);
   const [startMetadata, setStartMetadata] =
     useState<StartAdTestSessionMetadata>(EMPTY_START_METADATA);
+  const [operatorStartPrefill, setOperatorStartPrefill] = useState<
+    Required<OperatorStartPrefill>
+  >(startPrefillDefaults);
   const [isReviewingStartInfo, setIsReviewingStartInfo] = useState(false);
   const [hasStartedTest, setHasStartedTest] = useState(false);
   const [isStartingTest, setIsStartingTest] = useState(false);
   const [startError, setStartError] = useState("");
   const [stageIndex, setStageIndex] = useState(1);
-  const [stageRestartNonce, setStageRestartNonce] = useState(0);
   const batteryConfig = BATTERY_STAGE_CONFIG[activeBattery];
   const totalStages = batteryConfig.stages.length;
   const { stage: currentStage, isActive } = useAdTestStage(stageIndex, totalStages);
   const [pendingAudioBlob, setPendingAudioBlob] = useState<Blob | null>(null);
   const [pendingAudioInteractionMode, setPendingAudioInteractionMode] = useState<string | null>(null);
   const [pendingTranscriptText, setPendingTranscriptText] = useState<string | null>(null);
+  const [pendingTranscriptSource, setPendingTranscriptSource] = useState<
+    AdTestAudioReadyOptions["transcriptSource"] | null
+  >(null);
   const [pendingSegmentMeta, setPendingSegmentMeta] = useState<AdTestAudioReadyOptions["_segmentMeta"]>(undefined);
   const [serialSevensDirective, setSerialSevensDirective] = useState<{
     token: number;
@@ -389,6 +417,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   } | null>(null);
   const advanceOnStreamDoneRef = useRef(false);
   const stageTransitionLockRef = useRef(false);
+  const debugSkipTargetStageRef = useRef<number | null>(null);
   const stageSuccessfulAudioCountRef = useRef<Record<number, number>>({});
   const stageTimerRef = useRef<number | null>(null);
   const [isStageRecording, setIsStageRecording] = useState(false);
@@ -403,6 +432,8 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const [, setLastLatencySeconds] = useState<number | null>(null);
   const [promptEditorOpen, setPromptEditorOpen] = useState(false);
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
+  const [llmDialogueOpen, setLlmDialogueOpen] = useState(false);
+  const [llmDialogueStage, setLlmDialogueStage] = useState<LlmDialogueStage>(8);
   const [isExportingResearchMaterials, setIsExportingResearchMaterials] =
     useState(false);
   const [isTopbarCollapsed, setIsTopbarCollapsed] = useState(false);
@@ -418,44 +449,62 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     return localStorage.getItem(PROMPT_COMPANION_KEY) || DEFAULT_COMPANION_PROMPT;
   });
   const [intakeHydrated, setIntakeHydrated] = useState(false);
-  const debugAutoStartTriggeredRef = useRef(false);
-  const isDevStageDirectMode = isDevStageDirectUrl();
-  const devStageBattery = readDevBattery();
-  const requestedDebugStage = readRequestedDebugStage(
-    isDevStageDirectMode ? BATTERY_STAGE_CONFIG[devStageBattery].stages.length : totalStages
-  );
-  const shouldAutoStartFromDebugStage = requestedDebugStage !== null;
-  const showDebugSkipButton =
-    isDevStageDirectMode ||
-    (!HIDE_DEBUG_STAGE_SKIP_FOR_DEMO &&
-    (import.meta.env.DEV ||
-      requestedDebugStage !== null ||
-      currentUser?.role === "admin"));
+  const intakeDraftStorageKey = getIntakeDraftStorageKey(currentUser?.id);
 
   useEffect(() => {
-    if (isDevStageDirectMode) {
-      setIntakeHydrated(true);
-      return;
-    }
+    let cancelled = false;
+    setIntakeHydrated(false);
+    setPatientId(selfAssessmentPatientId);
+    let draft: Partial<IntakeDraft> = {};
     try {
-      const raw = localStorage.getItem(AD_TEST_INTAKE_DRAFT_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<IntakeDraft>;
-      if (typeof parsed.patientId === "string") {
-        setPatientId(parsed.patientId);
-      }
-      if (parsed.metadata && typeof parsed.metadata === "object") {
-        setStartMetadata({
-          ...EMPTY_START_METADATA,
-          ...parsed.metadata,
-        });
+      const raw = intakeDraftStorageKey
+        ? localStorage.getItem(intakeDraftStorageKey)
+        : null;
+      if (raw) {
+        draft = JSON.parse(raw) as Partial<IntakeDraft>;
       }
     } catch {
-      localStorage.removeItem(AD_TEST_INTAKE_DRAFT_KEY);
-    } finally {
-      setIntakeHydrated(true);
+      if (intakeDraftStorageKey) {
+        localStorage.removeItem(intakeDraftStorageKey);
+      }
     }
-  }, [isDevStageDirectMode]);
+
+    void (async () => {
+      let prefill = startPrefillDefaults;
+      if (currentUser?.id) {
+        try {
+          prefill = normalizeOperatorStartPrefill(await getOperatorStartPrefill());
+        } catch {
+          // Keep the system defaults available when a saved preference cannot load.
+        }
+      }
+      if (cancelled) return;
+
+      setOperatorStartPrefill(prefill);
+      setPatientId(selfAssessmentPatientId);
+      const draftMetadata =
+        draft.metadata && typeof draft.metadata === "object"
+          ? omitOperatorStartPrefill(draft.metadata)
+          : {};
+      setStartMetadata(
+        applyOperatorStartPrefill(
+          { ...EMPTY_START_METADATA, ...draftMetadata },
+          prefill
+        )
+      );
+      setIntakeHydrated(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    currentUser?.id,
+    intakeDraftStorageKey,
+    isSelfAssessmentUser,
+    selfAssessmentPatientId,
+    startPrefillDefaults,
+  ]);
 
   /* 进入完成页自动收起 topbar */
   useEffect(() => {
@@ -498,17 +547,15 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       el.removeEventListener("touchstart", handleTouchStart);
       el.removeEventListener("touchend", handleTouchEnd);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isTopbarCollapsed]);
 
   useEffect(() => {
-    if (isDevStageDirectMode) return;
+    if (!intakeHydrated || !intakeDraftStorageKey) return;
     const draft: IntakeDraft = {
-      patientId,
-      metadata: startMetadata,
+      metadata: omitOperatorStartPrefill(startMetadata),
     };
-    localStorage.setItem(AD_TEST_INTAKE_DRAFT_KEY, JSON.stringify(draft));
-  }, [isDevStageDirectMode, patientId, startMetadata]);
+    localStorage.setItem(intakeDraftStorageKey, JSON.stringify(draft));
+  }, [intakeDraftStorageKey, intakeHydrated, startMetadata]);
 
   // NOTE: Bulk audio preheating disabled.
   // HTMLAudioElement instances lose decoded PCM data when idle (browser LRU eviction).
@@ -534,15 +581,6 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     stopExclusiveAudioPlayback();
     await forceStopAllRecording();
     setAutoPlayAudioUrl("");
-  }, [setAutoPlayAudioUrl]);
-
-  const stopDevStageRuntime = useCallback(() => {
-    void requestDebugPauseRecording();
-    stopExclusiveAudioPlayback();
-    void forceStopAllRecording();
-    setAutoPlayAudioUrl("");
-    setIsStageRecording(false);
-    setWaitingStageAdvanceByTimeout(false);
   }, [setAutoPlayAudioUrl]);
 
   const resetTopbarViewport = useCallback(() => {
@@ -577,10 +615,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     resetRecorder,
     setIsHydratingSession,
   });
+  const { dialogueByStage, appendDialogueEntry } = useLlmDialogue(currentSessionId);
 
   useEffect(() => {
     if (!hasStartedTest) return;
-    const scopeKey = `${currentSessionId || "__local__"}:${activeBattery}:${currentStage}:${stageRestartNonce}`;
+    const scopeKey = `${currentSessionId || "__local__"}:${activeBattery}:${currentStage}`;
     if (stageDialogScopeRef.current === scopeKey) return;
     stageDialogScopeRef.current = scopeKey;
     setMessages([]);
@@ -590,34 +629,9 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     currentSessionId,
     currentStage,
     hasStartedTest,
-    stageRestartNonce,
     setAutoPlayAudioUrl,
     setMessages,
   ]);
-
-  const updateDevStageUrl = useCallback(
-    (
-      nextStage: number,
-      options?: { battery?: TestBattery; patientId?: string }
-    ) => {
-      if (!isDevStageDirectMode || typeof window === "undefined") return;
-      const nextBattery = options?.battery || activeBattery;
-      const nextPatientId = options?.patientId || patientId;
-      const params = new URLSearchParams(window.location.search);
-      params.set(DEV_STAGE_QUERY_KEY, String(nextStage));
-      params.delete(DEBUG_STAGE_QUERY_KEY);
-      params.set(DEV_BATTERY_QUERY_KEY, nextBattery);
-      params.set(DEV_PATIENT_QUERY_KEY, nextPatientId.trim() || DEBUG_STAGE_AUTO_PATIENT_ID);
-      navigate(
-        {
-          pathname: "/dev/ad-test",
-          search: `?${params.toString()}`,
-        },
-        { replace: true }
-      );
-    },
-    [activeBattery, isDevStageDirectMode, navigate, patientId]
-  );
 
   const finalizeAdTestAudioTurn = useCallback(
     (shouldAdvanceStage: boolean) => {
@@ -626,27 +640,19 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       stageSuccessfulAudioCountRef.current[stage] = successCount;
       setSerialSevensDirective(null);
       if (shouldAdvanceStage) {
-        if (isDevStageDirectMode) {
-          const nextStage = Math.min(totalStages, stage + 1);
-          setStageIndex(nextStage);
-          updateDevStageUrl(nextStage);
-        } else {
-          setStageIndex((current) => current + 1);
-        }
+        setStageIndex((current) => current + 1);
         setPendingAudioBlob(null);
         setPendingAudioInteractionMode(null);
         return;
       }
       const minTurns = batteryConfig.autoAdvanceMinAudio[stage];
       if (typeof minTurns === "number" && successCount >= minTurns) {
-        const nextStage = Math.min(totalStages, stage + 1);
         setStageIndex((current) => (current < totalStages ? current + 1 : current));
-        updateDevStageUrl(nextStage);
       }
       setPendingAudioBlob(null);
       setPendingAudioInteractionMode(null);
     },
-    [batteryConfig.autoAdvanceMinAudio, isDevStageDirectMode, totalStages, updateDevStageUrl]
+    [batteryConfig.autoAdvanceMinAudio, totalStages]
   );
 
   const handleAdTestStreamDone = useCallback(
@@ -705,6 +711,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setPendingAudioBlob(null);
     setPendingAudioInteractionMode(null);
     setPendingTranscriptText(null);
+    setPendingTranscriptSource(null);
   }, [pendingAudioInteractionMode]);
 
   const handleStageComplete = useCallback(async () => {
@@ -714,67 +721,38 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       // 提前清空 pending 状态，防止切题期间 SSE 回调误判 isSerialTurn
       setPendingAudioBlob(null);
       setPendingAudioInteractionMode(null);
-      if (isDevStageDirectMode) {
-        stopDevStageRuntime();
-      } else {
-        await stopStagePlayback();
-      }
+      await stopStagePlayback();
       setWaitingStageAdvanceByTimeout(false);
-      if (isDevStageDirectMode) {
-        const nextStage = Math.min(totalStages, currentStageRef.current + 1);
-        setStageIndex(nextStage);
-        updateDevStageUrl(nextStage);
-      } else {
-        setStageIndex((current) => current + 1);
-      }
+      setStageIndex((current) => current + 1);
     } finally {
       stageTransitionLockRef.current = false;
     }
-  }, [isDevStageDirectMode, stopDevStageRuntime, stopStagePlayback, totalStages, updateDevStageUrl]);
+  }, [stopStagePlayback]);
 
-  const handlePrevStage = useCallback(async () => {
-    if (stageTransitionLockRef.current) return;
+  const handleDebugSkipCurrentQuestion = useCallback(async () => {
+    if (!import.meta.env.DEV || stageTransitionLockRef.current) return;
+    const stage = currentStageRef.current;
+    if (stage > totalStages) return;
     stageTransitionLockRef.current = true;
     try {
-      if (isDevStageDirectMode) {
-        stopDevStageRuntime();
-      } else {
-        await stopStagePlayback();
-      }
-      const prev = currentStageRef.current - 1;
-      if (prev < 1) return;
-      // 清除目标阶段的已播放标记，让音频和动画重新触发
-      setStageIndex(prev);
-      updateDevStageUrl(prev);
-    } finally {
+      await requestDebugPauseRecording();
+      stopExclusiveAudioPlayback();
+      await forceStopAllRecording();
+      setPendingAudioBlob(null);
+      setPendingAudioInteractionMode(null);
+      setPendingTranscriptText(null);
+      setPendingTranscriptSource(null);
+      setPendingSegmentMeta(undefined);
+      setSerialSevensDirective(null);
+      setAutoPlayAudioUrl("");
+      setIsStageRecording(false);
+      setWaitingStageAdvanceByTimeout(false);
+      debugSkipTargetStageRef.current = stage + 1;
+      setStageIndex(stage + 1);
+    } catch {
       stageTransitionLockRef.current = false;
     }
-  }, [currentSessionId, isDevStageDirectMode, stopDevStageRuntime, stopStagePlayback, updateDevStageUrl]);
-
-  const handleDebugPauseRecording = useCallback(async () => {
-    if (isDevStageDirectMode) {
-      stopDevStageRuntime();
-      return;
-    }
-    await requestDebugPauseRecording();
-    stopExclusiveAudioPlayback();
-    await forceStopAllRecording();
-    setAutoPlayAudioUrl("");
-    setIsStageRecording(false);
-    setWaitingStageAdvanceByTimeout(false);
-  }, [isDevStageDirectMode, setAutoPlayAudioUrl, stopDevStageRuntime]);
-
-  const handleDebugRestartStage = useCallback(async () => {
-    await handleDebugPauseRecording();
-    advanceOnStreamDoneRef.current = false;
-    setPendingAudioBlob(null);
-    setPendingAudioInteractionMode(null);
-    setPendingTranscriptText(null);
-    setPendingSegmentMeta(undefined);
-    setSerialSevensDirective(null);
-    setAutoPlayAudioUrl("");
-    setStageRestartNonce((value) => value + 1);
-  }, [handleDebugPauseRecording, setAutoPlayAudioUrl]);
+  }, [setAutoPlayAudioUrl, totalStages]);
 
   const handleAudioReady = useCallback(async (
     audioBlob: Blob,
@@ -785,27 +763,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     const advanceImmediately = Boolean(options?.advanceImmediately);
     const skipAudioUpload = Boolean(options?.skipAudioUpload);
     const interactionMode = options?.interactionMode || null;
-    const transcriptText = options?.transcriptText || null;
+    const transcriptText = options?.transcriptText ?? null;
+    const transcriptSource = options?.transcriptSource || null;
     const submissionMeta = options?._submissionMeta || null;
     const segmentMeta = options?._segmentMeta || null;
     const stageAtSubmission = currentStageRef.current as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
-
-    if (isDevStageDirectMode) {
-      setBackendStatus(`Dev preview: stage ${stageAtSubmission} audio captured locally; upload skipped`);
-      setPendingAudioBlob(null);
-      setPendingAudioInteractionMode(null);
-      setPendingTranscriptText(null);
-      setPendingSegmentMeta(undefined);
-      setPendingSince(null);
-      setThinkingSeconds(0);
-      setLastLatencySeconds(null);
-      if (advanceImmediately || shouldAdvanceStage) {
-        window.setTimeout(() => {
-          finalizeAdTestAudioTurn(shouldAdvanceStage);
-        }, 120);
-      }
-      return;
-    }
 
     if (advanceImmediately) {
       stageTransitionLockRef.current = true;
@@ -814,6 +776,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         setPendingAudioBlob(null);
         setPendingAudioInteractionMode(null);
         setPendingTranscriptText(null);
+        setPendingTranscriptSource(null);
         setPendingSegmentMeta(undefined);
         await stopStagePlayback();
         finalizeAdTestAudioTurn(shouldAdvanceStage);
@@ -824,6 +787,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         setPendingAudioBlob(null);
         setPendingAudioInteractionMode(null);
         setPendingTranscriptText(null);
+        setPendingTranscriptSource(null);
         setPendingSegmentMeta(undefined);
         setPendingSince(null);
         setThinkingSeconds(0);
@@ -848,7 +812,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         promptMode: "screening",
         systemPromptOverride: screeningPrompt,
         stage: stageAtSubmission,
+        interactionMode: interactionMode || undefined,
+        transcriptText: transcriptText || undefined,
+        transcriptSource: transcriptSource || undefined,
         submissionMeta: submissionMeta ?? undefined,
+        segmentMeta: segmentMeta ?? undefined,
       }).then(() => {
         setBackendStatus(`Backend: stage ${stageAtSubmission} audio processed in background`);
       }).catch((error: unknown) => {
@@ -879,9 +847,10 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
     setPendingAudioInteractionMode(interactionMode);
     setPendingTranscriptText(transcriptText);
+    setPendingTranscriptSource(transcriptSource);
     setPendingSegmentMeta(segmentMeta ?? undefined);
     setPendingAudioBlob(audioBlob);
-  }, [currentSessionId, finalizeAdTestAudioTurn, isDevStageDirectMode, screeningPrompt, stopStagePlayback]);
+  }, [currentSessionId, finalizeAdTestAudioTurn, screeningPrompt, stopStagePlayback]);
 
   const resetAdTestViewState = useCallback(() => {
     cleanupAudioUrls(messages);
@@ -892,6 +861,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setPendingAudioBlob(null);
     setPendingAudioInteractionMode(null);
     setPendingTranscriptText(null);
+    setPendingTranscriptSource(null);
     setSerialSevensDirective(null);
     setStageIndex(1);
     stageSuccessfulAudioCountRef.current = {};
@@ -929,11 +899,13 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setThinkingSeconds,
     setLastLatencySeconds,
     setAutoPlayAudioUrl,
+    canUseAudioChat,
     promptMode: "screening",
     systemPromptOverride: screeningPrompt,
     stage: currentStage,
     interactionMode: pendingAudioInteractionMode || undefined,
     transcriptText: pendingTranscriptText,
+    transcriptSource: pendingTranscriptSource,
     segmentMeta: pendingSegmentMeta,
     onStreamDone: handleAdTestStreamDone,
     onStreamError: handleAdTestStreamError,
@@ -942,13 +914,12 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   });
 
   const handleLogout = useCallback(() => {
-    debugAutoStartTriggeredRef.current = false;
     onLogout?.();
     void stopStagePlayback();
     resetAdTestViewState();
     resetTopbarViewport();
-    setPatientId("");
-    setStartMetadata(buildResetStartMetadata(startMetadata, { preserveOrientationDefaults: true }));
+    setPatientId(selfAssessmentPatientId);
+    setStartMetadata(buildResetStartMetadata(operatorStartPrefill));
     setActiveBattery(AD_TEST_BATTERY_CURRENT);
     setIsReviewingStartInfo(false);
     setHasStartedTest(false);
@@ -956,11 +927,23 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setIsStartingTest(false);
     setStartError("");
     setBackendStatus("Backend: signed out");
-  }, [onLogout, resetAdTestViewState, resetTopbarViewport, startMetadata, stopStagePlayback]);
+  }, [
+    onLogout,
+    operatorStartPrefill,
+    resetAdTestViewState,
+    resetTopbarViewport,
+    selfAssessmentPatientId,
+    stopStagePlayback,
+  ]);
 
   const handleOpenStartReview = useCallback(() => {
     const trimmedPatientId = patientId.trim();
     if (!trimmedPatientId || isStartingTest) return;
+    const metadataError = getMocaStartMetadataError(startMetadata);
+    if (metadataError) {
+      setStartError(metadataError);
+      return;
+    }
     setStartError("");
     resetTopbarViewport();
     setIsReviewingStartInfo(true);
@@ -975,22 +958,29 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     notifyAudioAutoplayBlocked,
     patientId,
     resetTopbarViewport,
+    startMetadata,
   ]);
 
   const handleExitToStart = useCallback(() => {
-    debugAutoStartTriggeredRef.current = false;
     void stopStagePlayback();
     resetAdTestViewState();
     resetTopbarViewport();
-    setPatientId("");
-    setStartMetadata(buildResetStartMetadata(startMetadata, { preserveOrientationDefaults: true }));
+    setPatientId(selfAssessmentPatientId);
+    setStartMetadata(buildResetStartMetadata(operatorStartPrefill));
     setActiveBattery(AD_TEST_BATTERY_CURRENT);
     setIsReviewingStartInfo(false);
     setHasStartedTest(false);
     setIsStartingTest(false);
     setStartError("");
     navigate("/ad-test");
-  }, [navigate, resetAdTestViewState, resetTopbarViewport, startMetadata, stopStagePlayback]);
+  }, [
+    navigate,
+    operatorStartPrefill,
+    resetAdTestViewState,
+    resetTopbarViewport,
+    selfAssessmentPatientId,
+    stopStagePlayback,
+  ]);
 
   const startTestSession = useCallback(async (
     nextPatientId: string,
@@ -999,6 +989,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     const trimmedPatientId = nextPatientId.trim();
     if (!trimmedPatientId || isStartingTest) return;
     const nextMetadata = metadataOverride ?? startMetadata;
+    const metadataError = getMocaStartMetadataError(nextMetadata);
+    if (metadataError) {
+      setStartError(metadataError);
+      return;
+    }
 
     setIsStartingTest(true);
     setStartError("");
@@ -1006,15 +1001,15 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
     try {
       const session = await startAdTestSession(trimmedPatientId, nextMetadata);
+      setOperatorStartPrefill(normalizeOperatorStartPrefill(nextMetadata));
       const nextBattery =
         (nextMetadata.testBattery as TestBattery) || AD_TEST_BATTERY_CURRENT;
-      const nextTotalStages = BATTERY_STAGE_CONFIG[nextBattery].stages.length;
 
       await stopStagePlayback();
       resetAdTestViewState();
       resetTopbarViewport();
       setActiveBattery(nextBattery);
-      setStageIndex(resolveDebugStage(nextTotalStages));
+      setStageIndex(1);
       setCurrentSessionId(
         typeof session.sessionId === "string"
           ? session.sessionId
@@ -1042,6 +1037,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     }
   }, [
     startMetadata,
+    setOperatorStartPrefill,
     isStartingTest,
     resetAdTestViewState,
     resetTopbarViewport,
@@ -1053,83 +1049,6 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const handleStartTest = useCallback(() => {
     void startTestSession(patientId);
   }, [patientId, startTestSession]);
-
-  const startDevPreviewSession = useCallback(async () => {
-    if (isStartingTest) return;
-    const nextBattery = readDevBattery();
-    const nextTotalStages = BATTERY_STAGE_CONFIG[nextBattery].stages.length;
-    const nextStage = readRequestedDebugStage(nextTotalStages) ?? 1;
-    const devPatientId = readDevPatientId();
-    const nextMetadata = {
-      ...EMPTY_START_METADATA,
-      testBattery: nextBattery,
-      consentRecording: true,
-    };
-
-    setIsStartingTest(true);
-    setStartError("");
-    await stopStagePlayback();
-    resetAdTestViewState();
-    resetTopbarViewport();
-    setPatientId(devPatientId);
-    setStartMetadata(nextMetadata);
-    setActiveBattery(nextBattery);
-    setStageIndex(nextStage);
-    setCurrentSessionId("");
-    setCurrentSessionTitle("Dev stage preview");
-    setBackendStatus("Dev preview: local-only stage view, no session stored");
-    setIsReviewingStartInfo(false);
-    setHasStartedTest(true);
-    updateDevStageUrl(nextStage, {
-      battery: nextBattery,
-      patientId: devPatientId,
-    });
-    setIsStartingTest(false);
-  }, [
-    isStartingTest,
-    resetAdTestViewState,
-    resetTopbarViewport,
-    setCurrentSessionId,
-    setCurrentSessionTitle,
-    stopStagePlayback,
-    updateDevStageUrl,
-  ]);
-
-  useEffect(() => {
-    if (!intakeHydrated || hasStartedTest || isStartingTest || isReviewingStartInfo) {
-      return;
-    }
-    if (debugAutoStartTriggeredRef.current) {
-      return;
-    }
-    const requestedDebugStage = readRequestedDebugStage(totalStages);
-    if (requestedDebugStage === null) {
-      return;
-    }
-
-    debugAutoStartTriggeredRef.current = true;
-    if (isDevStageDirectMode) {
-      void startDevPreviewSession();
-      return;
-    }
-    const nextMetadata = {
-      ...startMetadata,
-      consentRecording: true,
-    };
-    setPatientId(DEBUG_STAGE_AUTO_PATIENT_ID);
-    setStartMetadata(nextMetadata);
-    void startTestSession(DEBUG_STAGE_AUTO_PATIENT_ID, nextMetadata);
-  }, [
-    hasStartedTest,
-    intakeHydrated,
-    isDevStageDirectMode,
-    isReviewingStartInfo,
-    isStartingTest,
-    startDevPreviewSession,
-    startMetadata,
-    startTestSession,
-    totalStages,
-  ]);
 
   const handlePromptModeChange = useCallback(
     (nextMode: "screening" | "companion") => {
@@ -1222,11 +1141,10 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   useEffect(() => {
     if (typeof document === "undefined") return;
     const shouldHideCompatibilityBanners =
-      isDevStageDirectMode ||
-      (hasStartedTest &&
+      hasStartedTest &&
         activeBattery === "moca-8.3-mandarin" &&
         currentStage >= 1 &&
-        currentStage <= 3);
+        currentStage <= 3;
 
     document.body.dataset.hideCompatibilityBanners = shouldHideCompatibilityBanners
       ? "true"
@@ -1235,11 +1153,15 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     return () => {
       document.body.dataset.hideCompatibilityBanners = "false";
     };
-  }, [activeBattery, currentStage, hasStartedTest, isDevStageDirectMode]);
+  }, [activeBattery, currentStage, hasStartedTest]);
 
   useEffect(() => {
     currentStageRef.current = currentStage;
-  }, [currentStage]);
+    if (debugSkipTargetStageRef.current === stageIndex) {
+      debugSkipTargetStageRef.current = null;
+      stageTransitionLockRef.current = false;
+    }
+  }, [currentStage, stageIndex]);
 
   // 预加载下一个 stage 的音频
   useEffect(() => {
@@ -1398,7 +1320,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         window.clearTimeout(stagePlayTimer);
       }
     };
-  }, [activeBattery, batteryConfig.fixedStageAudio, batteryConfig.fixedStageText, currentSessionId, currentStage, hasStartedTest, stageRestartNonce, setAutoPlayAudioUrl, setBackendStatus, setMessages]);
+  }, [activeBattery, batteryConfig.fixedStageAudio, batteryConfig.fixedStageText, currentSessionId, currentStage, hasStartedTest, setAutoPlayAudioUrl, setBackendStatus, setMessages]);
 
   const currentStageMeta = batteryConfig.stages[currentStage - 1];
   const progressPct = Math.min(100, Math.max(0, ((currentStage - 1) / totalStages) * 100));
@@ -1463,51 +1385,33 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
                   </p>
                 </div>
                 <div className="ad-test-stage-tools">
-                  {showDebugSkipButton ? (
-                    <>
+                  {SHOW_MOCA_DEBUG_SKIP ? (
                     <button
                       type="button"
                       className="ad-test-dev-skip-button"
-                      onClick={() => {
-                        void handlePrevStage();
-                      }}
-                      disabled={isUploading || isHydratingSession || currentStage <= 1}
-                    >
-                      Dev 上一题
-                    </button>
-                    <button
-                      type="button"
-                      className="ad-test-dev-skip-button"
-                      onClick={() => {
-                        void handleDebugPauseRecording();
-                      }}
                       disabled={isUploading || isHydratingSession}
-                    >
-                      Dev 暂停全部
-                    </button>
-                    <button
-                      type="button"
-                      className="ad-test-dev-skip-button"
                       onClick={() => {
-                        void handleDebugRestartStage();
+                        void handleDebugSkipCurrentQuestion();
                       }}
-                      disabled={isUploading || isHydratingSession}
                     >
-                      Dev 重启本题
+                      {currentStage < totalStages ? "Dev 跳过本题" : "Dev 完成筛查"}
                     </button>
-                    <button
-                      type="button"
-                      className="ad-test-dev-skip-button"
-                      onClick={() => {
-                        void handleStageComplete();
-                      }}
-                      disabled={isUploading || isHydratingSession}
-                    >
-                      Dev 下一题
-                    </button>
-                    </>
                   ) : null}
-                  <div className="ad-test-stage-count">
+                  {canViewLlmDialogue &&
+                  activeBattery === "moca-8.3-mandarin" &&
+                  currentStage >= 8 ? (
+                    <button
+                      type="button"
+                      className="ad-test-dialogue-button rounded-full border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+                      onClick={() => {
+                        setLlmDialogueStage(currentStage as LlmDialogueStage);
+                        setLlmDialogueOpen(true);
+                      }}
+                    >
+                      对话记录
+                    </button>
+                  ) : null}
+                  <div className="ad-test-stage-count hidden" aria-hidden="true">
                     <span>{currentStage}</span>
                     <small>/ {totalStages}</small>
                   </div>
@@ -1522,58 +1426,39 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
             </section>
 
             <AdTestContainer
-              key={`${activeBattery}-${currentStage}-${stageRestartNonce}`}
+              key={`${activeBattery}-${currentStage}`}
               battery={activeBattery}
               stage={currentStage}
               isActive={isActive}
               autoPlayAudioUrl={autoPlayAudioUrl}
               onAutoPlayHandled={() => setAutoPlayAudioUrl("")}
-              onAudioReady={handleAudioReady}
-              onStageComplete={handleStageComplete}
-              onPrevStage={handlePrevStage}
+              onAudioReady={(audioBlob, options) => {
+                if (currentStage !== currentStageRef.current) return;
+                return handleAudioReady(audioBlob, options);
+              }}
+              onStageComplete={() => {
+                if (currentStage !== currentStageRef.current) return;
+                return handleStageComplete();
+              }}
               onRecordingStateChange={(state) => {
                 setIsStageRecording(state.isRecording);
               }}
               disabled={isUploading || isHydratingSession}
-              devPreviewMode={isDevStageDirectMode}
               serialSevensDirective={serialSevensDirective}
+              onLlmDialogueEntry={appendDialogueEntry}
             />
 
+            {canViewLlmDialogue ? (
+              <MocaLlmDialogueDrawer
+                dialogueByStage={dialogueByStage}
+                open={llmDialogueOpen}
+                selectedStage={llmDialogueStage}
+                onSelectedStageChange={setLlmDialogueStage}
+                onClose={() => setLlmDialogueOpen(false)}
+              />
+            ) : null}
+
           </>
-        ) : shouldAutoStartFromDebugStage ? (
-          <section className="ad-test-start-wrap">
-            <div className="ad-test-start-panel">
-              <div className="ad-test-start-main">
-                <div className="ad-test-start-copy">
-                  <div className="ad-test-start-brand">
-                    <div className="ad-test-start-logo" aria-hidden="true">
-                      <img src="/logo.svg" alt="" />
-                    </div>
-                    <p className="ad-test-eyebrow">快速调试入口</p>
-                  </div>
-                  <h1>正在进入第 {requestedDebugStage ?? 1} 题</h1>
-                  <p>系统将使用用户 ID 10001 自动创建会话，并直接跳转到指定题目。</p>
-                </div>
-              </div>
-
-              {startError ? (
-                <p className="ad-test-start-error" role="alert">
-                  {startError}
-                </p>
-              ) : null}
-
-              <div className="ad-test-review-table" aria-label="快速调试参数">
-                <div className="ad-test-review-row">
-                  <span>用户 ID</span>
-                  <strong>{DEBUG_STAGE_AUTO_PATIENT_ID}</strong>
-                </div>
-                <div className="ad-test-review-row">
-                  <span>目标题号</span>
-                  <strong>第 {requestedDebugStage ?? 1} 题</strong>
-                </div>
-              </div>
-            </div>
-          </section>
         ) : isReviewingStartInfo ? (
           <section className="ad-test-start-wrap">
             <div className="ad-test-start-panel ad-test-review-panel">
@@ -1657,7 +1542,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
                   disabled={
                     !patientId.trim() ||
                     isStartingTest ||
-                    !Boolean(startMetadata.consentRecording)
+                    !startMetadata.consentRecording
                   }
                   className="ad-test-start-button"
                   onClick={() => {
@@ -1681,7 +1566,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
                     <p className="ad-test-eyebrow">{"AD \u8bed\u97f3\u7b5b\u67e5"}</p>
                   </div>
                   <h1>{"\u5f00\u59cb\u4e00\u6b21\u8ba4\u77e5\u7b5b\u67e5"}</h1>
-                  <p>{"\u8bf7\u8f93\u5165\u53d7\u8bd5\u8005 ID\uff0c\u7cfb\u7edf\u5c06\u5f00\u59cb\u8ba4\u77e5\u7b5b\u67e5\u3002"}</p>
+                  <p>
+                    {isSelfAssessmentUser
+                      ? "系统将使用本账号的专属受试者 ID 开始认知筛查。"
+                      : "请输入受试者 ID，系统将开始认知筛查。"}
+                  </p>
                 </div>
               </div>
 
@@ -1714,19 +1603,22 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
                 />
 
                 <label htmlFor="ad-test-patient-id">
-                  {"\u53d7\u8bd5\u8005 ID"}
+                  受试者 ID
                 </label>
                 <input
                   id="ad-test-patient-id"
                   type="text"
                   value={patientId}
+                  readOnly={isSelfAssessmentUser}
                   onChange={(event) => {
                     setPatientId(event.target.value);
                     if (startError) {
                       setStartError("");
                     }
                   }}
-                  placeholder={"\u8bf7\u8f93\u5165\u53d7\u8bd5\u8005\u7f16\u53f7"}
+                  placeholder={
+                    isSelfAssessmentUser ? "系统自动分配的受试者 ID" : "请输入受试者编号"
+                  }
                   autoComplete="off"
                   className="ad-test-patient-input"
                 />

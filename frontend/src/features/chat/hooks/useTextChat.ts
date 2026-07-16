@@ -31,6 +31,7 @@ type UseTextChatParams = {
   setLastLatencySeconds: (value: number | null) => void;
   isUploading: boolean;
   isHydratingSession: boolean;
+  canUseChat: boolean;
   llmTtsEnabled: boolean;
   promptMode: "screening" | "companion";
   systemPromptOverride: string;
@@ -60,6 +61,7 @@ export function useTextChat({
   setLastLatencySeconds,
   isUploading,
   isHydratingSession,
+  canUseChat,
   llmTtsEnabled,
   promptMode,
   systemPromptOverride,
@@ -73,7 +75,7 @@ export function useTextChat({
   const ttsStreamStartedRef = useRef(false);
 
   async function handleSendText() {
-    if (isUploading || isHydratingSession) return;
+    if (isUploading || isHydratingSession || !canUseChat) return;
 
     const trimmed = textInput.trim();
     if (!trimmed) return;

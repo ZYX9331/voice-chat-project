@@ -12,11 +12,10 @@ from app.features.auth.service import (
     is_admin,
 )
 from app.features.audio.service import (
-    require_auc_env,
     require_sauc_env,
     ensure_ffmpeg,
     convert_webm_to_wav,
-    transcribe_wav_with_fallback,
+    transcribe_wav_with_sauc,
     build_audio_paths,
     persist_uploaded_audio,
     build_public_audio_urls,
@@ -59,6 +58,17 @@ from app.core.utils import (
     make_user_message,
     shorten_title,
 )
+
+AUDIO_MEDIA_TYPES = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+}
+
+
+def get_audio_media_type(path: Path) -> str | None:
+    return AUDIO_MEDIA_TYPES.get(path.suffix.lower())
 
 
 def get_router(store_lock):
@@ -197,13 +207,14 @@ def get_router(store_lock):
         base_path = base_dir.resolve()
         if base_path not in full_path.parents and full_path != base_path:
             raise HTTPException(status_code=400, detail="invalid path")
-        if full_path.suffix.lower() != ".webm":
+        media_type = get_audio_media_type(full_path)
+        if not media_type:
             raise HTTPException(status_code=400, detail="invalid audio type")
         if not full_path.exists():
             raise HTTPException(status_code=404, detail="file not found")
         return FileResponse(
             path=str(full_path),
-            media_type="audio/webm",
+            media_type=media_type,
             filename=full_path.name,
         )
 
@@ -241,7 +252,6 @@ def get_router(store_lock):
         authorization: str | None = Header(default=None),
     ):
         user = require_user(authorization)
-        require_auc_env()
         require_sauc_env()
         require_ark_env()
         ensure_ffmpeg()
@@ -278,7 +288,7 @@ def get_router(store_lock):
                 public_wav_url, extract_bearer_token(authorization)
             )
 
-            final_text, asr_debug = await transcribe_wav_with_fallback(
+            final_text, asr_debug = await transcribe_wav_with_sauc(
                 wav_path,
                 language="zh-CN",
             )
@@ -420,7 +430,6 @@ def get_router(store_lock):
             assistant_parts: list[str] = []
             streamed_patient_text = ""
             try:
-                require_auc_env()
                 require_sauc_env()
                 require_ark_env()
                 ensure_ffmpeg()
@@ -437,7 +446,7 @@ def get_router(store_lock):
                     public_wav_url, extract_bearer_token(authorization)
                 )
 
-                final_text, asr_debug = await transcribe_wav_with_fallback(
+                final_text, asr_debug = await transcribe_wav_with_sauc(
                     wav_path,
                     language="zh-CN",
                 )

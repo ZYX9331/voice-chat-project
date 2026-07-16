@@ -44,8 +44,8 @@ export type UseStreamAsrReturn = {
   debug: AsrDebugInfo;
   /** Start recording + streaming */
   start: (stream?: MediaStream) => Promise<void>;
-  /** Stop recording gracefully (sends "done", waits for backend flush) */
-  stop: () => void;
+  /** Stop recording gracefully and resolve with the last SAUC transcript. */
+  stop: () => Promise<string>;
   /** Abort recording immediately and tear down local resources */
   abort: () => void;
 };
@@ -141,6 +141,17 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
   const chunkBufRef = useRef<Float32Array>(new Float32Array(0));
   const genRef = useRef(0);
   const stopTimerRef = useRef<number | null>(null);
+  const latestTextRef = useRef("");
+  const stopResultRef = useRef<Promise<string> | null>(null);
+  const resolveStopRef = useRef<((text: string) => void) | null>(null);
+
+  const resolveStop = useCallback((text?: string) => {
+    const resolve = resolveStopRef.current;
+    if (!resolve) return;
+    resolveStopRef.current = null;
+    stopResultRef.current = null;
+    resolve((text ?? latestTextRef.current).trim());
+  }, []);
 
   const cleanup = useCallback(() => {
     if (stopTimerRef.current !== null) {
@@ -169,7 +180,8 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       }
       ws.close();
     }
-  }, []);
+    resolveStop();
+  }, [resolveStop]);
 
   const start = useCallback(async (overrideStream?: MediaStream) => {
     cleanup();
@@ -177,6 +189,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
     setStatus("connecting");
     setTranscript("");
     setFinalText("");
+    latestTextRef.current = "";
     setError(null);
     setDebug({ wsUrl: "", hasToken: false, inputSampleRate: 0, sentChunks: 0, inputRms: 0, serverReceivedChunks: 0 });
 
@@ -250,8 +263,12 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
           if (msg.type === "transcript") {
             const text = msg.text ?? "";
             const isFinal = Boolean(msg.isFinal);
+            latestTextRef.current = text;
             setTranscript(text);
-            if (isFinal) setFinalText(text);
+            if (isFinal) {
+              setFinalText(text);
+              resolveStop(text);
+            }
             onTranscript?.(text, isFinal);
           } else if (msg.type === "debug") {
             setDebug((prev) => ({ ...prev, serverReceivedChunks: Number(msg.chunkCount) || 0 }));
@@ -274,6 +291,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
           wasClean: ev.wasClean,
         });
         if (ev.code === 4001) setError("登录失效，请重新登录");
+        resolveStop();
         cleanup();
         setStatus("idle");
       };
@@ -323,9 +341,10 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       setStatus("idle");
       cleanup();
     }
-  }, [cleanup, stage, token, inputStream, onTranscript]);
+  }, [cleanup, resolveStop, stage, token, inputStream, onTranscript]);
 
-  const stop = useCallback(() => {
+  const stop = useCallback((): Promise<string> => {
+    if (stopResultRef.current) return stopResultRef.current;
     if (stopTimerRef.current !== null) {
       window.clearTimeout(stopTimerRef.current);
       stopTimerRef.current = null;
@@ -338,8 +357,12 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
     );
     if (!hasActiveSession) {
       setStatus("idle");
-      return;
+      return Promise.resolve(latestTextRef.current.trim());
     }
+    const result = new Promise<string>((resolve) => {
+      resolveStopRef.current = resolve;
+    });
+    stopResultRef.current = result;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "done" }));
     }
@@ -354,6 +377,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       cleanup();
       setStatus("idle");
     }, 3000);
+    return result;
   }, [cleanup]);
 
   const abort = useCallback(() => {

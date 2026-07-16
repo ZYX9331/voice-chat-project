@@ -1,5 +1,5 @@
 import { ArrowLeft, ArrowRight, HeartHandshake, Stethoscope } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { AuthEntry } from "@features/auth/authEntry";
 import CursorGlow from "./CursorGlow";
 import "./auth.css";
@@ -8,6 +8,7 @@ type AuthScreenProps = {
   children: ReactNode;
   entry: AuthEntry;
   onEntryChange: (entry: AuthEntry) => void;
+  onEntryHome?: () => void;
   initialView?: "home" | "login";
 };
 
@@ -53,7 +54,7 @@ const HERO_COPY = {
       },
       {
         label: "进入后",
-        text: "默认前往评估或管理页面，保持操作连续性。",
+        text: "登录后将根据账号类型进入相应功能页面。",
       },
     ],
   },
@@ -75,7 +76,7 @@ const HERO_COPY = {
       },
       {
         label: "进入后",
-        text: "登录后直接进入语音陪伴会话页面。",
+        text: "登录后将根据账号类型进入相应功能页面。",
       },
     ],
   },
@@ -108,11 +109,16 @@ export default function AuthScreen({
   children,
   entry,
   onEntryChange,
+  onEntryHome,
   initialView = "home",
 }: AuthScreenProps) {
   const [view, setView] = useState<"home" | "login">(initialView);
 
   const hero = HERO_COPY[view === "home" ? "home" : entry];
+
+  useEffect(() => {
+    setView(initialView);
+  }, [initialView]);
 
   function handleSelectCard(type: AuthEntry) {
     onEntryChange(type);
@@ -121,6 +127,7 @@ export default function AuthScreen({
 
   function handleBack() {
     setView("home");
+    onEntryHome?.();
   }
 
   return (

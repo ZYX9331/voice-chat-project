@@ -1295,6 +1295,98 @@
   text-align: right;
 }
 
+.review-admin-stage-score button {
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.review-admin-stage-score button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.review-admin-report-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.review-admin-report-lock.locked {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #c2410c;
+}
+
+.review-admin-report-lock button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.review-admin-report-lock button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.review-admin-manual-override-panel {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #bfdbfe;
+  border-left: 3px solid #2563eb;
+  border-radius: 4px;
+  background: #eff6ff;
+}
+
+.review-admin-manual-override-summary {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e40af;
+}
+
+.review-admin-manual-override-reason {
+  display: grid;
+  gap: 5px;
+}
+
+.review-admin-manual-override-reason span {
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e3a8a;
+}
+
+.review-admin-manual-override-reason textarea {
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #1e293b;
+  font: inherit;
+  resize: vertical;
+}
+
 .review-admin-stage-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
@@ -1322,6 +1414,29 @@
   gap: 8px;
 }
 
+.review-admin-conversation-details {
+  margin-top: 10px;
+  border: 1px solid #dbe3ee;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.review-admin-conversation-details summary {
+  cursor: pointer;
+  padding: 10px 12px;
+  color: #334155;
+  font-weight: 700;
+}
+
+.review-admin-conversation-details[open] summary {
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.review-admin-conversation-details .review-admin-turn-list,
+.review-admin-conversation-details .review-admin-upload-list {
+  padding: 10px;
+}
+
 .review-admin-turn-item,
 .review-admin-upload-item,
 .review-admin-criteria-item {
@@ -1337,6 +1452,12 @@
   margin-top: 8px;
 }
 
+.review-admin-history-note {
+  margin: 8px 0 0;
+  color: #92400e;
+  font-size: 12px;
+}
+
 .review-admin-criteria-item.passed {
   border-left: 3px solid #10b981;
 }
@@ -1346,11 +1467,84 @@
   background: #fffbeb;
 }
 
-.review-admin-stage-artifact img {
+.review-admin-drawing-overlay {
+  display: grid;
+  grid-column: 1 / -1;
+  width: calc((100% - 12px) / 2);
+  justify-self: center;
+  gap: 6px;
+  padding: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.review-admin-drawing-overlay-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.review-admin-drawing-overlay svg {
+  display: block;
+  width: 100%;
+  background: #ffffff;
+}
+
+.review-admin-drawing-separate {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: calc((100% - 12px) / 8 + 18px) calc((100% - 12px) / 2);
+  gap: 12px;
+  justify-content: start;
+  align-items: start;
+}
+
+.review-admin-drawing-separate.single {
+  grid-column: 2;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.review-admin-drawing-separate.single.reference-only {
+  grid-column: 1 / -1;
+  grid-template-columns: calc((100% - 12px) / 4 + 18px);
+}
+
+.review-admin-drawing-separate.single.answer-only {
+  grid-column: 1 / -1;
+  grid-template-columns: calc((100% - 12px) / 2);
+  justify-content: center;
+}
+
+.review-admin-drawing-panel {
+  display: grid;
+  align-self: start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.review-admin-drawing-panel figcaption {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.review-admin-drawing-panel img {
   width: 100%;
   border: 1px solid #e2e8f0;
   border-radius: 4px;
   background: #ffffff;
+}
+
+.review-admin-drawing-panel.reference img {
+  width: 100%;
 }
 
 .review-admin-raw-details {
@@ -1615,9 +1809,163 @@
   background: #ffffff;
 }
 
-.review-admin-actionbar,
-.review-admin-statusbar {
+.review-admin-actionbar {
   display: none;
+}
+
+/* Mainland hospital workstation refinement: keep the existing top bar,
+   existing three-tab structure, and existing bottom statusbar. */
+.review-admin-statusbar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  min-height: 21px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-top: 1px solid #c8d4df;
+  background: #e8eef5;
+  color: #5f7286;
+  font-size: 11px;
+  line-height: 1;
+  box-shadow: 0 -1px 0 rgba(15, 23, 42, 0.04);
+}
+
+.review-admin-statusbar .ok-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.12);
+}
+
+.review-admin-statusbar span {
+  white-space: nowrap;
+}
+
+.review-admin-tabbar {
+  min-height: 35px;
+  align-items: flex-end;
+  padding: 0 12px;
+  border-top: 1px solid #d7e1ea;
+  border-bottom: 1px solid #b8c7d6;
+  background: #e9eff5;
+}
+
+.review-admin-tabbar-tabs {
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.review-admin-tabbar-tabs button {
+  min-width: 94px;
+  min-height: 29px;
+  padding: 0 15px;
+  border: 1px solid #b8c7d6;
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+  background: linear-gradient(180deg, #f9fbfd, #dfeaf3);
+  color: #35556f;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.review-admin-tabbar-tabs button.active {
+  min-height: 32px;
+  background: #ffffff;
+  color: #1a3560;
+  box-shadow: inset 0 2px 0 #3b82f6;
+}
+
+.review-admin-tabbar-nav button,
+.review-admin-report-nav button,
+.review-admin-stage-score button {
+  border-radius: 3px;
+  border-color: #9fb7cf;
+  background: linear-gradient(180deg, #ffffff, #eef4fa);
+  color: #123955;
+  font-weight: 800;
+}
+
+.review-admin-report-lock {
+  min-height: 28px;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #88aeca;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #0b4d82;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.review-admin-report-lock.locked {
+  border-color: #d39a62;
+  background: #ffffff;
+  color: #92400e;
+}
+
+.review-admin-report-lock > span {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-right: 1px solid currentColor;
+  background: #edf7ff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.review-admin-report-lock.locked > span {
+  background: #fff7ed;
+}
+
+.review-admin-report-lock > span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #b45309;
+  box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12);
+}
+
+.review-admin-report-lock button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 0;
+  background: linear-gradient(180deg, #ffffff, #f1f5f9);
+  color: #1f2d3d;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.review-admin-stage-section,
+.review-admin-card,
+.review-admin-proto-card,
+.review-admin-report-shell,
+.review-admin-report-sidebar {
+  border-color: #b8c7d6;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.review-admin-stage-head,
+.review-admin-card-head,
+.review-admin-proto-head {
+  border-bottom-color: #b8c7d6;
+  background: linear-gradient(180deg, #f8fbff, #e8f1fa);
+  color: #123955;
+}
+
+.review-admin-stage-head h3,
+.review-admin-card-head,
+.review-admin-proto-head {
+  font-weight: 800;
 }
 
 .review-admin-modal-backdrop {
@@ -1784,6 +2132,14 @@
     min-width: 0;
     margin-left: 0;
   }
+
+  .review-admin-drawing-overlay {
+    grid-column: 1 / -1;
+  }
+
+  .review-admin-drawing-separate.single {
+    grid-column: 1 / -1;
+  }
 }
 
 @media (max-width: 900px) {
@@ -1857,4 +2213,413 @@
     align-items: flex-start;
     flex-direction: column;
   }
+}
+
+/* Medical workstation polish - body only, keep review-admin-header unchanged. */
+.review-admin-sidebar {
+  border-right: 1px solid #b8c7d6;
+  background: #f5f8fb;
+}
+
+.review-admin-sidebar-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid #b8c7d6;
+  background: linear-gradient(180deg, #f8fbff, #e8f1fa);
+}
+
+.review-admin-sidebar-head h2 {
+  color: #123955;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.review-admin-sidebar-head p {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.review-admin-sidebar-tabs {
+  border-bottom: 1px solid #b8c7d6;
+  background: #edf4fb;
+}
+
+.review-admin-sidebar-tabs button {
+  min-height: 30px;
+  border-right: 1px solid #cbd8e5;
+  background: transparent;
+  color: #486174;
+  font-weight: 700;
+}
+
+.review-admin-sidebar-tabs button:last-child {
+  border-right: 0;
+}
+
+.review-admin-sidebar-tabs button.active {
+  background: #ffffff;
+  color: #1a3560;
+  border-bottom-color: #1a3560;
+}
+
+.review-admin-worklist {
+  background: #ffffff;
+}
+
+.review-admin-patient-node,
+.review-admin-workitem {
+  border-bottom: 1px solid #dce6ef;
+  background: #ffffff;
+}
+
+.review-admin-patient-node.selected,
+.review-admin-workitem.selected {
+  background: #eaf4ff;
+  box-shadow: inset 3px 0 0 #1a3560;
+}
+
+.review-admin-workitem {
+  padding: 8px 10px;
+}
+
+.review-admin-workitem-row strong {
+  color: #123955;
+  font-size: 12px;
+}
+
+.review-admin-workitem-title,
+.review-admin-workitem-meta,
+.review-admin-workitem-bottom {
+  font-size: 11px;
+}
+
+.review-admin-status.running,
+.review-admin-status.done,
+.review-admin-pill,
+.review-admin-gender-tag,
+.review-admin-stage-flag {
+  border-radius: 2px;
+  font-weight: 800;
+}
+
+.review-admin-patient-bar {
+  border-bottom: 1px solid #b8c7d6;
+  background: #ffffff;
+}
+
+.review-admin-patient-top {
+  min-height: 58px;
+  padding: 9px 14px;
+  border-bottom: 1px solid #cbd8e5;
+  background: linear-gradient(90deg, #f6fbff, #ffffff);
+}
+
+.review-admin-patient-main h1,
+.review-admin-patient-main strong {
+  color: #0f3f68;
+}
+
+.review-admin-patient-facts,
+.review-admin-patient-bottom {
+  gap: 0;
+  color: #526b80;
+}
+
+.review-admin-patient-facts span,
+.review-admin-patient-bottom span {
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  border-right: 1px solid #d7e1ea;
+  white-space: nowrap;
+}
+
+.review-admin-patient-facts span:first-child,
+.review-admin-patient-bottom span:first-child {
+  padding-left: 0;
+}
+
+.review-admin-patient-facts span:last-child,
+.review-admin-patient-bottom span:last-child {
+  border-right: 0;
+}
+
+.review-admin-overview-shell,
+.review-admin-review-list,
+.review-admin-report-grid {
+  background: #f3f6f9;
+}
+
+.review-admin-proto-card,
+.review-admin-summary-card,
+.review-admin-card,
+.review-admin-stage-section,
+.review-admin-report-shell,
+.review-admin-report-sidebar {
+  border: 1px solid #b8c7d6;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.review-admin-proto-card,
+.review-admin-summary-card,
+.review-admin-card,
+.review-admin-stage-section {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.review-admin-card-head,
+.review-admin-proto-head,
+.review-admin-stage-head {
+  min-height: 34px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #b8c7d6;
+  background: linear-gradient(180deg, #f8fbff, #e8f1fa);
+  color: #123955;
+}
+
+.review-admin-stage-head {
+  align-items: center;
+}
+
+.review-admin-stage-head h3 {
+  color: #123955;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.review-admin-stage-head p {
+  color: #526b80;
+  font-size: 11px;
+}
+
+.review-admin-stage-body {
+  background: #ffffff;
+}
+
+.review-admin-stage-meta {
+  gap: 0;
+  color: #526b80;
+}
+
+.review-admin-stage-meta span {
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 8px;
+  border-right: 1px solid #d7e1ea;
+}
+
+.review-admin-stage-meta span:first-child {
+  padding-left: 0;
+}
+
+.review-admin-stage-meta span:last-child {
+  border-right: 0;
+}
+
+.review-admin-manual-override-panel {
+  border-color: #9fc5df;
+  border-radius: 3px;
+  background: #f6fbff;
+}
+
+.review-admin-manual-override-summary {
+  color: #0b4d82;
+}
+
+.review-admin-criteria-item,
+.review-admin-stage-answer,
+.review-admin-upload-item {
+  border-radius: 3px;
+  border-color: #d7e1ea;
+  background: #fbfdff;
+}
+
+.review-admin-criteria-item.passed {
+  border-color: #9ed5c8;
+  background: #f0fdf9;
+}
+
+.review-admin-criteria-item.failed {
+  border-color: #f6c783;
+  background: #fff8ed;
+}
+
+.review-admin-criteria-item.tone-positive {
+  border-color: #86d7b5;
+  background: #effcf6;
+  color: #087b54;
+}
+
+.review-admin-criteria-item.tone-negative {
+  border-color: #f3a5a5;
+  background: #fff4f4;
+  color: #c92a2a;
+}
+
+.review-admin-criteria-item.tone-neutral {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.review-admin-criteria-item.tone-positive strong,
+.review-admin-criteria-item.tone-positive p,
+.review-admin-criteria-item.tone-negative strong,
+.review-admin-criteria-item.tone-negative p,
+.review-admin-criteria-item.tone-neutral strong,
+.review-admin-criteria-item.tone-neutral p {
+  color: inherit;
+}
+
+.review-admin-report-shell {
+  background: #ffffff;
+}
+
+.review-admin-report-main {
+  background: #ffffff;
+}
+
+.review-admin-report-nav {
+  min-height: 38px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid #d7e1ea;
+}
+
+.review-admin-report-nav-label {
+  color: #526b80;
+  font-weight: 800;
+}
+
+.review-admin-report-group-title {
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border: 1px solid #cbd8e5;
+  background: #edf4fb;
+  color: #123955;
+  font-weight: 800;
+}
+
+.review-admin-form-grid label,
+.review-admin-score-input,
+.review-admin-sign-box {
+  border-color: #d7e1ea;
+  border-radius: 3px;
+  background: #fbfdff;
+}
+
+.review-admin-form-grid input,
+.review-admin-field input,
+.review-admin-field textarea,
+.review-admin-manual-override-reason textarea {
+  border-color: #b8c7d6;
+  border-radius: 3px;
+  background: #ffffff;
+}
+
+.review-admin-score-input.ai {
+  background: #f6fbff;
+}
+
+.review-admin-score-input.doctor {
+  background: #fffdf7;
+}
+
+.review-admin-confirm-button {
+  border-radius: 3px;
+  border-color: #0f5f9e;
+  background: linear-gradient(180deg, #2583c8, #14639f);
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.review-admin-secondary-button {
+  border-radius: 3px;
+  border-color: #9fb7cf;
+  background: linear-gradient(180deg, #ffffff, #eef4fa);
+  color: #123955;
+  font-weight: 800;
+}
+
+/* Medical report issuance polish: signature and department seal are status fields, not freeform boxes. */
+.review-admin-sign-box {
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid #b8c7d6;
+  border-radius: 4px;
+  background: #ffffff;
+}
+
+.review-admin-sign-box > span:first-child {
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-bottom: 1px solid #d7e1ea;
+  background: linear-gradient(180deg, #f8fbff, #edf4fb);
+  color: #123955;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.review-admin-sign-placeholder {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 0;
+  background: #fbfdff;
+  color: #0f3f68;
+  font-size: 13px;
+  font-weight: 800;
+  text-align: left;
+}
+
+.review-admin-sign-placeholder::before {
+  content: "已记录";
+  min-height: 20px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid #9ed5c8;
+  border-radius: 2px;
+  background: #f0fdf9;
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: 800;
+  order: 2;
+}
+
+.review-admin-sign-placeholder:empty::before {
+  content: "待签发";
+  border-color: #f6c783;
+  background: #fff8ed;
+  color: #b45309;
+}
+
+.review-admin-sign-placeholder:empty::after {
+  content: "等待医生确认";
+  color: #64748b;
+  font-weight: 700;
+}
+
+.review-admin-sign-box button {
+  min-height: 28px;
+  margin: 0 10px 10px;
+  border-radius: 3px;
+  border-color: #9fb7cf;
+  background: linear-gradient(180deg, #ffffff, #eef4fa);
+  color: #123955;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.review-admin-report-sidebar .review-admin-sign-box + .review-admin-sign-box,
+.review-admin-report-main .review-admin-sign-box + .review-admin-sign-box {
+  margin-top: 8px;
 }

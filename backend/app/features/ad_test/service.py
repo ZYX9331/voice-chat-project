@@ -18,7 +18,15 @@ from app.core.storage import (
     save_ad_test_store,
     save_audio_registry,
 )
-from app.core.utils import make_message, make_session, make_session_id, now_iso
+from app.core.utils import (
+    make_audio_id,
+    make_message,
+    make_message_id,
+    make_session,
+    make_session_id,
+    make_user_message,
+    now_iso,
+)
 from app.features.audio.service import safe_storage_name
 from app.features.ad_test.moca_drawing_scoring import (
     score_moca_drawing_result,
@@ -36,6 +44,23 @@ from app.features.ad_test.stage3_bank import build_stage3_snapshot
 
 _VALID_STAGE_RANGE = range(1, 12)
 _MOCA_BATTERY = "moca-8.3-mandarin"
+_MOCA_MANUAL_REVIEW_STAGES = {9, 10, 11}
+_MOCA_DEFAULT_MAX_SCORE_BY_STAGE = {
+    9: 2,
+    10: 5,
+    11: 6,
+}
+_OPERATOR_START_PREFILL_DEFAULTS = {
+    "testEnvironment": "安静诊室",
+    "orientationLocationName": "记忆门诊",
+    "orientationLocationCity": "海南三亚",
+}
+_SELF_ASSESSMENT_START_PREFILL_DEFAULTS = {
+    "testEnvironment": "线上自测",
+    "orientationLocationName": "个人居所",
+    "orientationLocationCity": "海南三亚",
+}
+_OPERATOR_START_PREFILL_FIELDS = tuple(_OPERATOR_START_PREFILL_DEFAULTS)
 _SERIAL_SEVENS_CH_DIGITS = {
     "零": 0,
     "〇": 0,
@@ -64,6 +89,20 @@ def _ensure_ad_test_results(ad_test: dict) -> dict:
     return ad_test.setdefault("results", {"trackA": {}, "trackB": {}, "finalReport": None})
 
 
+def _get_report_lock(ad_test: dict) -> dict:
+    report_lock = _ensure_ad_test_results(ad_test).get("reportLock")
+    return report_lock if isinstance(report_lock, dict) else {}
+
+
+def _is_report_locked(ad_test: dict) -> bool:
+    return bool(_get_report_lock(ad_test).get("locked"))
+
+
+def _ensure_report_unlocked(ad_test: dict):
+    if _is_report_locked(ad_test):
+        raise ValueError("report is locked; unlock before changing scores")
+
+
 def _get_test_battery(ad_test: dict) -> str:
     metadata = ad_test.get("metadata") or {}
     battery = (metadata.get("testBattery") or "").strip()
@@ -74,6 +113,28 @@ def _get_total_stages(ad_test: dict) -> int:
     if _get_test_battery(ad_test) == _MOCA_BATTERY:
         return 11
     return 7
+
+
+def _coerce_stage_score(value, *, field_name: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field_name} must be a number")
+    if isinstance(value, (int, float)):
+        return int(round(value))
+    if isinstance(value, str) and value.strip():
+        try:
+            return int(round(float(value.strip())))
+        except ValueError as exc:
+            raise ValueError(f"{field_name} must be a number") from exc
+    raise ValueError(f"{field_name} is required")
+
+
+def _get_stage_max_score(stage: int, result: dict) -> int:
+    raw_max_score = result.get("maxScore")
+    if isinstance(raw_max_score, bool):
+        raw_max_score = None
+    if isinstance(raw_max_score, (int, float)):
+        return int(raw_max_score)
+    return _MOCA_DEFAULT_MAX_SCORE_BY_STAGE.get(stage, 1)
 
 
 def _persist_drawing_artifact(patient_id: str, session_id: str, stage: int, result: dict):
@@ -325,6 +386,19 @@ def _set_stage_result(
     source: str | None = None,
 ) -> dict:
     results = _ensure_ad_test_results(ad_test)
+    stage_key = str(stage)
+    existing_entry = results.setdefault(track, {}).get(stage_key)
+    if not isinstance(existing_entry, dict):
+        other_track = "trackB" if track == "trackA" else "trackA"
+        existing_entry = results.setdefault(other_track, {}).get(stage_key)
+    existing_result = existing_entry.get("result") if isinstance(existing_entry, dict) else None
+    manual_override = (
+        existing_result.get("manualScoreOverride")
+        if isinstance(existing_result, dict)
+        else None
+    )
+    if isinstance(manual_override, dict) and isinstance(result, dict):
+        result["manualScoreOverride"] = manual_override
     entry = {
         "stage": stage,
         "result": result,
@@ -332,7 +406,7 @@ def _set_stage_result(
     }
     if source:
         entry["source"] = source
-    results.setdefault(track, {})[str(stage)] = entry
+    results.setdefault(track, {})[stage_key] = entry
     _append_stage_memory(ad_test, stage, result)
     return entry
 
@@ -463,6 +537,10 @@ def _ensure_active_map(data: dict) -> dict:
     return data.setdefault("activeSessionByUserId", {})
 
 
+def _ensure_operator_start_prefills(data: dict) -> dict:
+    return data.setdefault("operatorStartPrefills", {})
+
+
 def _ensure_patient_index(data: dict) -> dict:
     return data.setdefault("sessionIdsByPatientId", {})
 
@@ -506,6 +584,63 @@ def _clean_session_metadata(metadata: dict | None) -> dict:
                 continue
         cleaned[key] = value
     return cleaned
+
+
+def get_start_prefill_defaults_for_role(role: str | None) -> dict:
+    if (role or "").strip().lower() == "user":
+        return dict(_SELF_ASSESSMENT_START_PREFILL_DEFAULTS)
+    return dict(_OPERATOR_START_PREFILL_DEFAULTS)
+
+
+def _normalize_operator_start_prefill(
+    values: dict | None,
+    defaults: dict | None = None,
+) -> dict:
+    values = values if isinstance(values, dict) else {}
+    defaults = defaults or _OPERATOR_START_PREFILL_DEFAULTS
+    return {
+        field: str(values.get(field) or "").strip() or default
+        for field, default in defaults.items()
+    }
+
+
+def _get_latest_session_prefill(data: dict, operator_user_id: str) -> dict | None:
+    latest_session: dict | None = None
+    latest_started_at = ""
+    for session in _ensure_sessions(data).values():
+        if session.get("operatorUserId") != operator_user_id:
+            continue
+        ad_test = session.get("adTest") or {}
+        metadata = ad_test.get("metadata") or {}
+        if not isinstance(metadata, dict):
+            continue
+        if not any(metadata.get(field) for field in _OPERATOR_START_PREFILL_FIELDS):
+            continue
+        started_at = str(ad_test.get("startedAt") or session.get("createdAt") or "")
+        if latest_session is None or started_at > latest_started_at:
+            latest_session = metadata
+            latest_started_at = started_at
+    return latest_session
+
+
+def get_operator_start_prefill(
+    operator_user_id: str,
+    defaults: dict | None = None,
+) -> dict:
+    defaults = defaults or _OPERATOR_START_PREFILL_DEFAULTS
+    data = load_ad_test_store()
+    prefills = _ensure_operator_start_prefills(data)
+    stored = prefills.get(operator_user_id)
+    if isinstance(stored, dict):
+        return _normalize_operator_start_prefill(stored, defaults)
+
+    prefill = _normalize_operator_start_prefill(
+        _get_latest_session_prefill(data, operator_user_id),
+        defaults,
+    )
+    prefills[operator_user_id] = prefill
+    save_ad_test_store(data)
+    return prefill
 
 
 def _build_audio_quality(size_bytes: int, transcript: str | None = None) -> dict:
@@ -564,6 +699,7 @@ def _summarize_session(session: dict) -> dict:
     results = ad_test.get("results") or {}
     return {
         "sessionId": session.get("id"),
+        "screeningCode": session.get("screeningCode") or ad_test.get("screeningCode"),
         "title": session.get("title"),
         "patientId": _get_session_patient_id(session),
         "operatorUserId": session.get("userId"),
@@ -668,6 +804,57 @@ def _append_stage_memory(ad_test: dict, stage: int, result: dict):
     memory.append({"stage": stage, "summary": summary, "updatedAt": now_iso()})
 
 
+def _merge_moca_stage5_learning(ad_test: dict, item: dict) -> dict | None:
+    submission_meta = item.get("submissionMeta")
+    if not isinstance(submission_meta, dict):
+        return None
+    if submission_meta.get("stageKind") != "moca_stage5_immediate_memory":
+        return None
+
+    target_words = [
+        str(word).strip()
+        for word in (submission_meta.get("targetWords") or [])
+        if str(word).strip()
+    ]
+    if not target_words:
+        return None
+
+    task5 = ad_test.setdefault("task5", {"target_words": target_words, "trials": []})
+    task5["target_words"] = target_words
+    trials = task5.setdefault("trials", [])
+    if not isinstance(trials, list):
+        trials = []
+        task5["trials"] = trials
+
+    trial = {
+        "id": item.get("id"),
+        "messageId": item.get("messageId"),
+        "round": submission_meta.get("round"),
+        "rawAnswer": str(item.get("transcript") or "").strip(),
+        "createdAt": item.get("createdAt"),
+    }
+    trial_key = str(trial.get("id") or trial.get("messageId") or "").strip()
+    if trial_key:
+        for index, existing in enumerate(trials):
+            existing_key = str(existing.get("id") or existing.get("messageId") or "").strip()
+            if existing_key == trial_key:
+                trials[index] = trial
+                break
+        else:
+            trials.append(trial)
+    else:
+        trials.append(trial)
+
+    combined_answers = " ".join(str(entry.get("rawAnswer") or "") for entry in trials)
+    learned_words = [word for word in target_words if word in combined_answers]
+    result = {
+        "targetWords": target_words,
+        "learnedWords": learned_words,
+        "trials": list(trials),
+    }
+    return {"track": "trackA", "result": result}
+
+
 def _summarize_patient(data: dict, patient: dict) -> dict:
     session_ids = patient.get("sessionIds") or []
     sessions = _ensure_sessions(data)
@@ -746,6 +933,7 @@ def _mark_previous_session_inactive(data: dict, operator_user_id: str):
 
     session.setdefault("adTest", {})
     session["adTest"]["isActive"] = False
+    session["adTest"]["supersededAt"] = now_iso()
     session["updatedAt"] = now_iso()
 
 
@@ -758,6 +946,7 @@ def start_ad_test_session(
     operator_user_id: str,
     patient_id: str,
     metadata: dict | None = None,
+    prefill_defaults: dict | None = None,
 ) -> dict:
     patient_id = (patient_id or "").strip()
     if not patient_id:
@@ -767,6 +956,7 @@ def start_ad_test_session(
     data = load_ad_test_store()
     sessions = _ensure_sessions(data)
     active_map = _ensure_active_map(data)
+    operator_start_prefills = _ensure_operator_start_prefills(data)
 
     _mark_previous_session_inactive(data, operator_user_id)
 
@@ -788,11 +978,18 @@ def start_ad_test_session(
     }
     sessions[session_id] = session
     active_map[operator_user_id] = session_id
+    operator_start_prefills[operator_user_id] = _normalize_operator_start_prefill(
+        session_metadata,
+        prefill_defaults,
+    )
     _link_patient_session(data, patient_id, operator_user_id, session_id)
-    if session_metadata:
-        patient = _ensure_patients(data).get(patient_id)
-        if patient is not None:
-            patient["latestMetadata"] = session_metadata
+    patient = _ensure_patients(data).get(patient_id)
+    if patient is not None:
+        patient["latestMetadata"] = {
+            key: value
+            for key, value in session_metadata.items()
+            if key not in _OPERATOR_START_PREFILL_FIELDS
+        }
 
     save_ad_test_store(data)
     _mirror_patient_and_session(data, session)
@@ -911,6 +1108,157 @@ def list_all_ad_test_sessions(operator_user_id: str | None = None) -> list[dict]
     return items
 
 
+def override_ad_test_stage_score(
+    session_id: str,
+    stage: int,
+    override_score,
+    reason: str,
+    reviewer_user_id: str,
+    reviewer_username: str | None = None,
+) -> dict | None:
+    _validate_stage(stage)
+    if stage not in _MOCA_MANUAL_REVIEW_STAGES:
+        raise ValueError("manual score override is only supported for MoCA stages 9-11")
+
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("reason is required")
+    next_score = _coerce_stage_score(override_score, field_name="overrideScore")
+
+    data = load_ad_test_store()
+    session = _get_any_ad_test_session(data, session_id)
+    if not session:
+        return None
+
+    ad_test = _ensure_ad_test_payload(session)
+    if _get_test_battery(ad_test) != _MOCA_BATTERY:
+        raise ValueError("manual score override is only supported for MoCA sessions")
+    _ensure_report_unlocked(ad_test)
+
+    results = _ensure_ad_test_results(ad_test)
+    stage_key = str(stage)
+    target_track = "trackA"
+    target_entry = None
+    for track in ("trackA", "trackB"):
+        entry = results.setdefault(track, {}).get(stage_key)
+        if isinstance(entry, dict):
+            target_track = track
+            target_entry = entry
+            break
+
+    if not isinstance(target_entry, dict):
+        target_entry = {
+            "stage": stage,
+            "result": {},
+            "updatedAt": now_iso(),
+            "track": target_track,
+        }
+        results.setdefault(target_track, {})[stage_key] = target_entry
+    else:
+        target_entry["track"] = target_track
+
+    result = target_entry.get("result")
+    if not isinstance(result, dict):
+        result = {}
+        target_entry["result"] = result
+
+    max_score = _get_stage_max_score(stage, result)
+    if next_score < 0 or next_score > max_score:
+        raise ValueError(f"overrideScore must be between 0 and {max_score}")
+
+    raw_original_score = result.get("score")
+    original_score = _coerce_stage_score(
+        raw_original_score if raw_original_score is not None else 0,
+        field_name="score",
+    )
+    result.setdefault("score", original_score)
+    result.setdefault("maxScore", max_score)
+
+    previous_override = result.get("manualScoreOverride")
+    if isinstance(previous_override, dict):
+        history = result.setdefault("manualScoreOverrideHistory", [])
+        if isinstance(history, list):
+            history.append(previous_override)
+
+    updated_at = now_iso()
+    result["manualScoreOverride"] = {
+        "stage": stage,
+        "originalScore": original_score,
+        "overrideScore": next_score,
+        "reason": reason,
+        "updatedAt": updated_at,
+        "operatorUserId": reviewer_user_id,
+        "operatorUsername": reviewer_username or "",
+    }
+    target_entry["updatedAt"] = updated_at
+    target_entry["source"] = "manual_review_override"
+
+    results["finalReport"] = {
+        **build_moca_full_report(ad_test, session.get("messages") or []),
+        "updatedAt": updated_at,
+    }
+    patient_id = _persist_ad_test_session(data, session, reviewer_user_id)
+    upsert_ad_stage_result(
+        session_id=session.get("id"),
+        patient_id=patient_id,
+        stage=stage,
+        track=target_track,
+        updated_at=updated_at,
+        payload=target_entry,
+    )
+    return _build_admin_session_detail(session)
+
+
+def set_ad_test_report_lock(
+    session_id: str,
+    locked,
+    reason: str,
+    reviewer_user_id: str,
+    reviewer_username: str | None = None,
+) -> dict | None:
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("reason is required")
+
+    data = load_ad_test_store()
+    session = _get_any_ad_test_session(data, session_id)
+    if not session:
+        return None
+
+    ad_test = _ensure_ad_test_payload(session)
+    if _get_test_battery(ad_test) != _MOCA_BATTERY:
+        raise ValueError("report lock is only supported for MoCA sessions")
+
+    results = _ensure_ad_test_results(ad_test)
+    previous_lock = results.get("reportLock")
+    if isinstance(previous_lock, dict):
+        history = results.setdefault("reportLockHistory", [])
+        if isinstance(history, list):
+            history.append(previous_lock)
+
+    updated_at = now_iso()
+    report_lock = {
+        "locked": bool(locked),
+        "reason": reason,
+        "updatedAt": updated_at,
+        "operatorUserId": reviewer_user_id,
+        "operatorUsername": reviewer_username or "",
+    }
+    if report_lock["locked"]:
+        report_lock["lockedAt"] = updated_at
+        results["finalReport"] = {
+            **build_moca_full_report(ad_test, session.get("messages") or []),
+            "updatedAt": updated_at,
+            "reportLock": report_lock,
+        }
+    else:
+        report_lock["unlockedAt"] = updated_at
+
+    results["reportLock"] = report_lock
+    _persist_ad_test_session(data, session, reviewer_user_id)
+    return _build_admin_session_detail(session)
+
+
 def record_ad_test_stage_result(
     operator_user_id: str,
     stage: int,
@@ -934,6 +1282,7 @@ def record_ad_test_stage_result(
         return None
 
     ad_test = _ensure_ad_test_payload(session)
+    _ensure_report_unlocked(ad_test)
     patient_id = _get_session_patient_id(session)
     if patient_id and _get_test_battery(ad_test) == _MOCA_BATTERY:
         _persist_drawing_artifact(patient_id, session.get("id"), stage, result)
@@ -965,10 +1314,12 @@ def get_ad_test_report(
 
     ad_test = _ensure_ad_test_payload(session)
     results = _ensure_ad_test_results(ad_test)
-    if not results.get("finalReport"):
+    is_moca = _get_test_battery(ad_test) == _MOCA_BATTERY
+    report_locked = _is_report_locked(ad_test)
+    if (is_moca and not report_locked) or not results.get("finalReport"):
         final_report = (
             build_moca_full_report(ad_test, session.get("messages") or [])
-            if _get_test_battery(ad_test) == _MOCA_BATTERY
+            if is_moca
             else build_final_report(ad_test)
         )
         results["finalReport"] = {
@@ -992,10 +1343,12 @@ def get_any_ad_test_report(session_id: str) -> dict | None:
 
     ad_test = _ensure_ad_test_payload(session)
     results = _ensure_ad_test_results(ad_test)
-    if not results.get("finalReport"):
+    is_moca = _get_test_battery(ad_test) == _MOCA_BATTERY
+    report_locked = _is_report_locked(ad_test)
+    if (is_moca and not report_locked) or not results.get("finalReport"):
         final_report = (
             build_moca_full_report(ad_test, session.get("messages") or [])
-            if _get_test_battery(ad_test) == _MOCA_BATTERY
+            if is_moca
             else build_final_report(ad_test)
         )
         results["finalReport"] = {
@@ -1086,6 +1439,7 @@ def update_ad_test_auto_score(
         return None
 
     ad_test = _ensure_ad_test_payload(session)
+    _ensure_report_unlocked(ad_test)
     is_moca_stage = _get_test_battery(ad_test) == _MOCA_BATTERY
     if is_moca_stage and stage > 3:
         scored = score_moca_stage(stage, ad_test, session.get("messages") or [])
@@ -1136,6 +1490,7 @@ def merge_ad_test_stage_result_fields(
         return None
 
     ad_test = _ensure_ad_test_payload(session)
+    _ensure_report_unlocked(ad_test)
     entry = _merge_stage_result_fields(ad_test, stage, fields, track_hint=track_hint)
     _finalize_stage_state(session, stage)
     patient_id = _persist_ad_test_session(data, session, operator_user_id)
@@ -1148,6 +1503,152 @@ def merge_ad_test_stage_result_fields(
         payload=entry,
     )
     return _build_session_detail(session)
+
+
+def settle_stage9_formal_job(
+    operator_user_id: str,
+    session_id: str,
+    run_id: str,
+    job_id: str,
+    mode: str,
+    evaluation: dict,
+) -> str:
+    """CAS-settle one persisted Stage 9 formal-answer job.
+
+    The immutable session id and run id prevent a late job from changing a
+    later screening for the same operator.
+    """
+    if mode not in {"pair1", "pair2"}:
+        return "discarded"
+
+    data = load_ad_test_store()
+    session = _get_ad_test_session(data, operator_user_id, session_id)
+    if not session:
+        return "discarded"
+
+    ad_test = _ensure_ad_test_payload(session)
+    if ad_test.get("supersededAt") or _is_report_locked(ad_test):
+        return "discarded"
+
+    task9 = ad_test.get("task9")
+    if not isinstance(task9, dict) or task9.get("runId") != run_id:
+        return "discarded"
+
+    jobs = task9.get("formalJobs")
+    job = jobs.get(mode) if isinstance(jobs, dict) else None
+    if not isinstance(job, dict) or job.get("jobId") != job_id or job.get("status") != "pending":
+        return "discarded"
+
+    results = _ensure_ad_test_results(ad_test)
+    existing_result = ((results.get("trackA") or {}).get("9") or {}).get("result") or {}
+    if isinstance(existing_result, dict) and isinstance(existing_result.get("manualScoreOverride"), dict):
+        return "discarded"
+
+    answers = task9.get("answers")
+    if not isinstance(answers, list):
+        return "discarded"
+    answer = next(
+        (
+            item
+            for item in answers
+            if isinstance(item, dict) and item.get("job_id") == job_id and item.get("mode") == mode
+        ),
+        None,
+    )
+    if not isinstance(answer, dict):
+        return "discarded"
+
+    verdict = "T" if evaluation.get("verdict") == "T" else "F"
+    is_correct = verdict == "T"
+    answer_type = str(evaluation.get("answer_type") or "wrong")
+    answer.update(
+        {
+            "verdict": verdict,
+            "is_correct": is_correct,
+            "answer_type": answer_type if answer_type in {"correct", "too_concrete", "wrong"} else "wrong",
+            "evaluation_source": str(evaluation.get("evaluation_source") or "unknown"),
+            "llm_raw_output": (
+                str(evaluation.get("llm_raw_output"))
+                if evaluation.get("llm_raw_output") is not None
+                else None
+            ),
+            "scoring_reason": (
+                str(evaluation.get("reason")) if evaluation.get("reason") is not None else None
+            ),
+            "grading_status": "settled",
+        }
+    )
+    job["status"] = "settled"
+    job["verdict"] = verdict
+    task9.setdefault("scores", {})[mode] = int(is_correct)
+
+    scores = task9.get("scores") if isinstance(task9.get("scores"), dict) else {}
+    all_settled = all(isinstance(scores.get(item), int) for item in ("pair1", "pair2")) and not any(
+        isinstance(item, dict) and item.get("status") == "pending"
+        for item in (jobs or {}).values()
+    )
+    if all_settled:
+        total_score = int(scores["pair1"]) + int(scores["pair2"])
+        task9["total_score"] = total_score
+        task9["gradingStatus"] = "complete"
+        track, result = score_moca_stage(9, ad_test, session.get("messages") or []) or ("trackA", {})
+        result.update(
+            {
+                "scoringVersion": "stage9-llm-v2",
+                "gradingStatus": "complete",
+                "runId": run_id,
+                "pendingFormalJobs": [],
+            }
+        )
+        _set_stage_result(ad_test, 9, track, result, source="stage9_async_llm")
+        if results.get("finalReport") is not None:
+            results["finalReport"] = {
+                **build_moca_full_report(ad_test, session.get("messages") or []),
+                "updatedAt": now_iso(),
+            }
+    else:
+        task9["gradingStatus"] = "pending"
+
+    _finalize_stage_state(session, 9)
+    _persist_ad_test_session(data, session, operator_user_id)
+    return "settled"
+
+
+def list_pending_stage9_formal_jobs() -> list[dict]:
+    """Return restart-safe snapshots for active Stage 9 formal jobs."""
+    data = load_ad_test_store()
+    pending_jobs: list[dict] = []
+    for session in _ensure_sessions(data).values():
+        operator_user_id = str(session.get("userId") or "").strip()
+        session_id = str(session.get("id") or "").strip()
+        ad_test = session.get("adTest")
+        if not operator_user_id or not session_id or not isinstance(ad_test, dict):
+            continue
+        if ad_test.get("supersededAt") or _is_report_locked(ad_test):
+            continue
+        task9 = ad_test.get("task9")
+        run_id = str(task9.get("runId") or "") if isinstance(task9, dict) else ""
+        jobs = task9.get("formalJobs") if isinstance(task9, dict) else None
+        if not run_id or not isinstance(jobs, dict):
+            continue
+        for mode in ("pair1", "pair2"):
+            job = jobs.get(mode)
+            if not isinstance(job, dict) or job.get("status") != "pending":
+                continue
+            transcript = str(job.get("transcript") or "").strip()
+            job_id = str(job.get("jobId") or "").strip()
+            if transcript and job_id:
+                pending_jobs.append(
+                    {
+                        "operator_user_id": operator_user_id,
+                        "session_id": session_id,
+                        "run_id": run_id,
+                        "job_id": job_id,
+                        "mode": mode,
+                        "transcript": transcript,
+                    }
+                )
+    return pending_jobs
 
 
 def complete_ad_test_stage(
@@ -1166,6 +1667,7 @@ def complete_ad_test_stage(
         return None
 
     ad_test = _ensure_ad_test_payload(session)
+    _ensure_report_unlocked(ad_test)
     is_moca_stage = _get_test_battery(ad_test) == _MOCA_BATTERY
     if is_moca_stage and stage > 3:
         scored = score_moca_stage(stage, ad_test, session.get("messages") or [])
@@ -1189,7 +1691,14 @@ def complete_ad_test_stage(
 
     if scored:
         track, result = scored
-        _set_stage_result(ad_test, stage, track, result, source="rule_based_fallback")
+    if scored:
+        _set_stage_result(
+            ad_test,
+            stage,
+            track,
+            result,
+            source="rule_based_fallback",
+        )
 
     _finalize_stage_state(session, stage, mark_complete=True)
     _persist_ad_test_session(data, session, operator_user_id)
@@ -1266,6 +1775,15 @@ def store_ad_test_audio(
     ad_test = _ensure_ad_test_payload(session)
     uploads = ad_test.setdefault("audioUploads", [])
     uploads.append(item)
+    stage5_entry = _merge_moca_stage5_learning(ad_test, item)
+    if stage5_entry:
+        _set_stage_result(
+            ad_test,
+            5,
+            stage5_entry["track"],
+            stage5_entry["result"],
+            source="stage5_learning",
+        )
     _finalize_stage_state(session, stage)
     _persist_ad_test_session(data, session, operator_user_id)
     upsert_ad_audio_asset(item, patient_id=patient_id, session_id=session["id"], stage=stage)
@@ -1297,6 +1815,190 @@ def store_ad_test_audio(
         "title": session.get("title", _build_ad_test_title(patient_id)),
         **item,
     }
+
+
+def persist_late_stage_audio_turn(
+    operator_user_id: str,
+    stage: int,
+    filename: str | None,
+    content_type: str | None,
+    data_bytes: bytes,
+    transcript: str | None,
+    transcript_source: str,
+    submission_label: str | None = None,
+    submission_kind: str | None = None,
+) -> dict | None:
+    """Persist one Stage 9–11 participant answer for the admin conversation audit."""
+    if not data_bytes:
+        return None
+    if stage not in _MOCA_MANUAL_REVIEW_STAGES:
+        raise ValueError("late-stage audio audit only supports stages 9 to 11")
+
+    data = load_ad_test_store()
+    session = _get_active_session_for_user(data, operator_user_id)
+    if not session:
+        return None
+
+    patient_id = _get_session_patient_id(session)
+    audio_session_dir = _patient_dir(patient_id) / session["id"] / "audio"
+    audio_session_dir.mkdir(parents=True, exist_ok=True)
+
+    suffix = Path(filename or "").suffix.lower() or ".webm"
+    stored_filename = f"adtest_stage{stage}_{uuid4().hex}{suffix}"
+    stored_path = audio_session_dir / stored_filename
+    stored_path.write_bytes(data_bytes)
+
+    audio_id = make_audio_id()
+    message_id = make_message_id()
+    normalized_transcript = (transcript or "").strip()
+    display_transcript = normalized_transcript or "（未识别到清晰语音）"
+    public_url = f"/ad-screening-audio/{stored_path.relative_to(AD_TEST_PATIENTS_DIR).as_posix()}"
+    created_at = now_iso()
+    item = {
+        "id": audio_id,
+        "messageId": message_id,
+        "stage": stage,
+        "originalFilename": filename or stored_filename,
+        "storedFilename": stored_filename,
+        "storedPath": stored_path.relative_to(BASE_DIR).as_posix(),
+        "publicUrl": public_url,
+        "contentType": content_type or "audio/webm",
+        "sizeBytes": len(data_bytes),
+        "transcript": normalized_transcript,
+        "transcriptSource": transcript_source,
+        "asrStatus": "ok" if normalized_transcript else "empty",
+        "quality": _build_audio_quality(len(data_bytes), display_transcript),
+        "createdAt": created_at,
+    }
+    if submission_label:
+        item["submissionLabel"] = submission_label
+    if submission_kind:
+        item["submissionKind"] = submission_kind
+    user_message = make_user_message(
+        display_transcript,
+        input_type="ad_test_audio",
+        message_id=message_id,
+        audio_id=audio_id,
+        audio_url=public_url,
+    )
+    user_message["createdAt"] = created_at
+
+    ad_test = _ensure_ad_test_payload(session)
+    ad_test.setdefault("audioUploads", []).append(item)
+    session.setdefault("messages", []).append(user_message)
+    _finalize_stage_state(session, stage)
+    _persist_ad_test_session(data, session, operator_user_id)
+    upsert_ad_audio_asset(item, patient_id=patient_id, session_id=session["id"], stage=stage)
+
+    registry = load_audio_registry()
+    registry.setdefault("items", []).append(
+        {
+            "audioId": audio_id,
+            "sessionId": session["id"],
+            "messageId": message_id,
+            "sessionTitle": session.get("title", _build_ad_test_title(patient_id)),
+            "inputType": "ad_test_audio",
+            "originalFilename": item["originalFilename"],
+            "storedFilename": stored_filename,
+            "storedPath": item["storedPath"],
+            "publicUrl": public_url,
+            "contentType": item["contentType"],
+            "sizeBytes": item["sizeBytes"],
+            "transcript": normalized_transcript,
+            "createdAt": created_at,
+            "userId": operator_user_id,
+            "promptMode": session.get("promptMode"),
+            "isPersisted": True,
+        }
+    )
+    save_audio_registry(registry)
+
+    return {
+        "sessionId": session["id"],
+        "title": session.get("title", _build_ad_test_title(patient_id)),
+        **item,
+    }
+
+
+def backfill_late_stage_transcript_audit(session_id: str) -> list[dict]:
+    """Expose pre-audit Stage 9–11 transcripts without inventing missing audio."""
+    data = load_ad_test_store()
+    session = _get_any_ad_test_session(data, session_id)
+    if not session:
+        return []
+
+    ad_test = _ensure_ad_test_payload(session)
+    existing_keys = {
+        str(item.get("auditSourceKey") or "")
+        for item in ad_test.get("audioUploads") or []
+        if isinstance(item, dict)
+    }
+    candidates: list[tuple[int, str, str, str]] = []
+
+    for index, answer in enumerate((ad_test.get("task9") or {}).get("answers") or []):
+        if not isinstance(answer, dict):
+            continue
+        mode = str(answer.get("mode") or "")
+        text = str(answer.get("text") or "").strip()
+        if mode not in {"pair1", "pair2"} or not text:
+            continue
+        label = str(answer.get("label") or "正式题")
+        candidates.append((9, f"task9:{mode}:{index}", label, text))
+
+    for index, entry in enumerate((ad_test.get("task10") or {}).get("transcriptEntries") or []):
+        if not isinstance(entry, dict):
+            continue
+        text = str(entry.get("text") or "").strip()
+        if not text:
+            continue
+        step = str(entry.get("step") or "作答")
+        candidates.append((10, f"task10:{index}", f"延迟回忆：{step}", text))
+
+    for index, answer in enumerate((ad_test.get("task11") or {}).get("answers") or []):
+        if not isinstance(answer, dict):
+            continue
+        text = str(answer.get("text") or "").strip()
+        if str(answer.get("status") or "") != "answered" or not text:
+            continue
+        state = str(answer.get("state") or "定向作答")
+        candidates.append((11, f"task11:{state}:{index}", f"定向：{state}", text))
+
+    added: list[dict] = []
+    created_at = now_iso()
+    for stage, source_key, label, text in candidates:
+        if source_key in existing_keys:
+            continue
+        message_id = make_message_id()
+        item = {
+            "id": f"late_stage_transcript_{uuid4().hex}",
+            "messageId": message_id,
+            "stage": stage,
+            "transcript": text,
+            "transcriptSource": "historical_runtime_snapshot",
+            "submissionLabel": label,
+            "historicalTranscriptOnly": True,
+            "auditSourceKey": source_key,
+            "quality": {
+                "sizeBytes": 0,
+                "flags": ["historical_transcript_without_audio"],
+                "status": "needs_review",
+            },
+            "createdAt": created_at,
+        }
+        message = make_user_message(
+            text,
+            input_type="ad_test_historical_transcript",
+            message_id=message_id,
+        )
+        message["createdAt"] = created_at
+        ad_test.setdefault("audioUploads", []).append(item)
+        session.setdefault("messages", []).append(message)
+        existing_keys.add(source_key)
+        added.append(item)
+
+    if added:
+        _persist_ad_test_session(data, session, session.get("userId") or "")
+    return added
 
 
 def record_ad_test_audio_metadata(

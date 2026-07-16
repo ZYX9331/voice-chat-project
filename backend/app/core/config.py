@@ -1,4 +1,5 @@
 import os
+import secrets
 from pathlib import Path
 
 # =========================
@@ -6,12 +7,30 @@ from pathlib import Path
 # =========================
 VOLC_APP_ID = os.getenv("VOLC_APP_ID", "").strip()
 VOLC_ACCESS_TOKEN = os.getenv("VOLC_ACCESS_TOKEN", "").strip()
-NGROK_PUBLIC_URL = os.getenv("NGROK_PUBLIC_URL", "").strip().rstrip("/")
 ALLOW_ORIGINS = os.getenv("ALLOW_ORIGINS", "").strip()
 FFMPEG_BIN = os.getenv("FFMPEG_BIN", "ffmpeg")
 
-AUTH_SECRET = os.getenv("AUTH_SECRET", "dev_secret_change_me").strip()
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower()
+AUTH_SECRET = os.getenv("AUTH_SECRET", "").strip()
+if not AUTH_SECRET:
+    if APP_ENV in {"development", "test"}:
+        AUTH_SECRET = secrets.token_urlsafe(32)
+    else:
+        raise RuntimeError("AUTH_SECRET must be configured outside development and test environments")
 AUTH_TOKEN_TTL_SEC = int(os.getenv("AUTH_TOKEN_TTL_SEC", "86400"))
+PASSWORD_PEPPER = os.getenv("PASSWORD_PEPPER", "")
+if not PASSWORD_PEPPER:
+    if APP_ENV in {"development", "test"}:
+        PASSWORD_PEPPER = "development-only-password-pepper-not-for-production"
+    else:
+        raise RuntimeError("PASSWORD_PEPPER must be configured outside development and test environments")
+AUTH_RATE_LIMIT_WINDOW_SEC = int(os.getenv("AUTH_RATE_LIMIT_WINDOW_SEC", "900"))
+AUTH_RATE_LIMIT_MAX_FAILURES = int(os.getenv("AUTH_RATE_LIMIT_MAX_FAILURES", "5"))
+TRUSTED_PROXY_IPS = frozenset(
+    item.strip()
+    for item in os.getenv("TRUSTED_PROXY_IPS", "").split(",")
+    if item.strip()
+)
 
 ARK_API_KEY = os.getenv("ARK_API_KEY", "").strip()
 ARK_MODEL = os.getenv("ARK_MODEL", "").strip()
@@ -24,6 +43,7 @@ ARK_MAX_TOKENS = int(os.getenv("ARK_MAX_TOKENS", "512"))
 TTS_APP_ID = os.getenv("TTS_APP_ID", "").strip()
 TTS_ACCESS_TOKEN = os.getenv("TTS_ACCESS_TOKEN", "").strip()
 TTS_V3_ACCESS_KEY = os.getenv("TTS_V3_ACCESS_KEY", "").strip()
+TTS_V3_API_KEY = os.getenv("TTS_V3_API_KEY", "").strip()
 TTS_V1_ACCESS_TOKEN = os.getenv("TTS_V1_ACCESS_TOKEN", "").strip()
 TTS_V1_RESOURCE_ID = os.getenv("TTS_V1_RESOURCE_ID", "").strip()
 _raw_tts_resource_id = os.getenv("TTS_RESOURCE_ID", "").strip()
@@ -115,16 +135,8 @@ ARK_SYSTEM_PROMPT = (
 )
 
 # =========================
-# 豆包 AUC 录音文件识别
+# 豆包 SAUC 流式语音识别
 # =========================
-AUC_RECOGNIZE_FLASH_URL = (
-    "https://openspeech.bytedance.com/api/v3/auc/bigmodel/recognize/flash"
-)
-AUC_RESOURCE_ID = (
-    os.getenv("AUC_RESOURCE_ID", "volc.bigasr.auc_turbo").strip()
-    or "volc.bigasr.auc_turbo"
-)
-
 SAUC_WS_URL = os.getenv(
     "SAUC_WS_URL",
     "wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async",

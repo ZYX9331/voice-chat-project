@@ -22,8 +22,6 @@ export default function MocaLlmAssistStage({
   stage,
   title,
   description,
-  autoPlayAudioUrl: _autoPlayAudioUrl,
-  onAutoPlayHandled: _onAutoPlayHandled,
   onAudioReady,
   onRecordingStateChange,
   onStageComplete,

@@ -120,10 +120,9 @@ def find_user_by_id(user_id: str) -> dict | None:
 
 def add_user(
     username: str,
-    salt: str,
     password_hash: str,
-    iterations: int,
     role: str = DEFAULT_ROLE,
+    organization: str | None = None,
 ) -> dict:
     data = load_users()
     users = data.setdefault("users", [])
@@ -132,12 +131,27 @@ def add_user(
     user = {
         "id": f"u_{uuid.uuid4().hex}",
         "username": normalize_username(username),
-        "salt": salt,
+        "passwordAlgorithm": "argon2id",
         "passwordHash": password_hash,
-        "iterations": iterations,
         "role": role or DEFAULT_ROLE,
     }
+    if organization:
+        user["organization"] = organization.strip()
     users.append(user)
     save_users(data)
     return user
+
+
+def replace_password_hash(user_id: str, password_hash: str) -> dict | None:
+    data = load_users()
+    for user in data.get("users", []):
+        if user.get("id") != user_id:
+            continue
+        user["passwordAlgorithm"] = "argon2id"
+        user["passwordHash"] = password_hash
+        user.pop("salt", None)
+        user.pop("iterations", None)
+        save_users(data)
+        return user
+    return None
 

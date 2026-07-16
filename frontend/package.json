@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test:sketch-canvas": "node --test scripts/sketchCanvasGeometry.test.mts",
+    "test:sketch-canvas": "node --test scripts/sketchCanvasGeometry.test.mts scripts/apiProxyPrefixes.test.mts scripts/authRoleRouting.test.mts scripts/participantIdPolicy.test.mts scripts/serialSevensRecordingGate.test.mts scripts/serialSevensClassifier.test.mts scripts/mocaReportState.test.mts scripts/stage5PromptRecordingGuard.test.mts scripts/stage10RecordingResumeGuard.test.mts scripts/stage11OrientationFlow.test.mts scripts/stageInitialPromptFallback.test.mts scripts/stage9InitialPromptStart.test.mts scripts/stage9SubmissionRecovery.test.mts scripts/realtimeAsrDualTrack.test.mts scripts/lateStageAdminAudit.test.mts scripts/debugStageSkip.test.mts scripts/stage8IntroStrictMode.test.mts scripts/routeCodeSplitting.test.mts scripts/mocaParticipantBlindDisplay.test.mts",
+    "test:pages-function": "tsc --noEmit --target ES2022 --module ESNext --moduleResolution bundler --lib ES2022,WebWorker functions/[[path]].ts src/shared/apiProxyPrefixes.ts",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -1,0 +1,16 @@
+export const API_PROXY_PREFIXES = [
+  "api",
+  "auth",
+  "admin",
+  "chat",
+  "sessions",
+  "audio",
+  "companion",
+  "companion-audio",
+  "ad-screening-audio",
+  "download",
+  "health",
+  "audio-registry",
+  "tts",
+  "research",
+] as const;

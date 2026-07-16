@@ -1,13 +1,11 @@
-import base64
 import gzip
 import json
 import shutil
 import subprocess
 import uuid
+import wave
 from datetime import datetime
 from pathlib import Path
-
-import httpx
 
 from app.core.config import (
     VOLC_APP_ID,
@@ -16,10 +14,7 @@ from app.core.config import (
     SAUC_CHUNK_MS,
     SAUC_RESOURCE_ID,
     SAUC_WS_URL,
-    NGROK_PUBLIC_URL,
     FFMPEG_BIN,
-    AUC_RECOGNIZE_FLASH_URL,
-    AUC_RESOURCE_ID,
     AUDIO_DIR,
     COMPANION_AUDIO_DIR,
     AD_TEST_PATIENTS_DIR,
@@ -29,38 +24,18 @@ from app.core.config import (
 from app.core.utils import now_iso, ensure_ascii
 
 
-def require_auc_env():
-    missing = []
-
-    if not VOLC_APP_ID:
-        missing.append("VOLC_APP_ID")
-    if not VOLC_ACCESS_TOKEN:
-        missing.append("VOLC_ACCESS_TOKEN")
-
-    if missing:
-        raise RuntimeError(f"Missing AUC environment variables: {', '.join(missing)}")
-
-
-def _is_auc_resource_not_granted(code: str | None, msg: str | None) -> bool:
-    normalized_msg = (msg or "").lower()
-    return code == "45000030" or "requested resource not granted" in normalized_msg
+def has_sauc_env() -> bool:
+    return bool(SAUC_API_KEY) or bool(VOLC_APP_ID and VOLC_ACCESS_TOKEN)
 
 
 def require_sauc_env():
-    if VOLC_APP_ID and VOLC_ACCESS_TOKEN:
-        return
-    if SAUC_API_KEY:
+    if has_sauc_env():
         return
 
-    missing = []
-    if not SAUC_API_KEY:
-        if not VOLC_APP_ID:
-            missing.append("VOLC_APP_ID")
-        if not VOLC_ACCESS_TOKEN:
-            missing.append("VOLC_ACCESS_TOKEN")
-        missing.append("SAUC_API_KEY")
-    if missing:
-        raise RuntimeError(f"Missing SAUC environment variables: {', '.join(missing)}")
+    raise RuntimeError(
+        "Missing SAUC environment variables: configure SAUC_API_KEY or both "
+        "VOLC_APP_ID and VOLC_ACCESS_TOKEN."
+    )
 
 
 def _build_sauc_auth_headers() -> dict[str, str]:
@@ -130,7 +105,12 @@ def ensure_ffmpeg():
     return resolved
 
 
-def convert_webm_to_wav(webm_path: Path, wav_path: Path):
+def convert_webm_to_wav(
+    webm_path: Path,
+    wav_path: Path,
+    *,
+    timeout_seconds: float | None = None,
+):
     ffmpeg_bin = ensure_ffmpeg()
     cmd = [
         ffmpeg_bin,
@@ -146,9 +126,32 @@ def convert_webm_to_wav(webm_path: Path, wav_path: Path):
         str(wav_path),
     ]
 
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("ffmpeg conversion timed out") from exc
     if proc.returncode != 0:
         raise RuntimeError(f"ffmpeg conversion failed: {proc.stderr[:4000]}")
+
+
+def read_sauc_pcm(wav_path: Path) -> bytes:
+    try:
+        with wave.open(str(wav_path), "rb") as wav_file:
+            if (
+                wav_file.getnchannels() != 1
+                or wav_file.getsampwidth() != 2
+                or wav_file.getframerate() != 16000
+                or wav_file.getcomptype() != "NONE"
+            ):
+                raise RuntimeError("SAUC requires 16 kHz mono PCM WAV input")
+            return wav_file.readframes(wav_file.getnframes())
+    except wave.Error as exc:
+        raise RuntimeError("invalid wav file for SAUC") from exc
 
 
 def build_audio_paths(session_id: str, request_id: str, message_id: str) -> dict:
@@ -204,10 +207,7 @@ def persist_uploaded_audio(data: bytes, stored_path: Path, webm_path: Path):
 
 
 def build_public_audio_urls(wav_path: Path, stored_path: Path) -> tuple[str, str]:
-    if NGROK_PUBLIC_URL:
-        public_wav_url = f"{NGROK_PUBLIC_URL}/download/{wav_path.name}"
-    else:
-        public_wav_url = f"/download/{wav_path.name}"
+    public_wav_url = f"/download/{wav_path.name}"
     if COMPANION_AUDIO_DIR.resolve() in stored_path.resolve().parents:
         public_audio_url = f"/companion-audio/{stored_path.relative_to(COMPANION_AUDIO_DIR).as_posix()}"
     elif AD_TEST_PATIENTS_DIR.resolve() in stored_path.resolve().parents:
@@ -360,200 +360,32 @@ def _get_websocket_response_header(ws, name: str) -> str | None:
 
 
 async def sauc_submit_and_query_streaming(wav_path: Path, language: str | None = None):
-    require_sauc_env()
-    ensure_ascii("SAUC_RESOURCE_ID", SAUC_RESOURCE_ID)
-
     if not wav_path.exists():
         raise RuntimeError(f"SAUC wav file not found: {wav_path}")
 
-    import websockets
-
-    connect_id = str(uuid.uuid4())
-    request_id = str(uuid.uuid4())
-    headers = {
-        "X-Api-Resource-Id": SAUC_RESOURCE_ID,
-        "X-Api-Request-Id": request_id,
-        "X-Api-Connect-Id": connect_id,
-        "X-Api-Sequence": "-1",
-    }
-    headers.update(_build_sauc_auth_headers())
-
-    request_payload = {
-        "user": {"uid": "wayfarer"},
-        "audio": {
-            "format": "wav",
-            "rate": 16000,
-            "bits": 16,
-            "channel": 1,
-        },
-        "request": {
-            "model_name": "bigmodel",
-            "enable_itn": True,
-            "enable_punc": True,
-            "enable_ddc": False,
-            "show_utterances": True,
-            "result_type": "single",
-            "end_window_size": 600,
-        },
-    }
-    if language:
-        request_payload["audio"]["language"] = language
-
-    payload_bytes = gzip.compress(json.dumps(request_payload, ensure_ascii=False).encode("utf-8"))
-    full_request_header = _build_sauc_header(
-        message_type=0x01,
-        flags=0x00,
-        serialization=0x01,
-        compression=0x01,
-    )
-    full_request_frame = _pack_sauc_frame(full_request_header, payload_bytes)
-
-    raw_audio = wav_path.read_bytes()
-    if len(raw_audio) < 44:
-        raise RuntimeError("invalid wav file for SAUC")
-    pcm_data = raw_audio[44:]
-
+    pcm_data = read_sauc_pcm(wav_path)
     chunk_ms = max(100, min(400, SAUC_CHUNK_MS))
     bytes_per_200ms = 16000 * 2 * 200 // 1000
     chunk_size = max(640, int(bytes_per_200ms * chunk_ms / 200))
 
     transcript = ""
-    logid = None
-    max_sequence = 0
-    saw_final = False
 
-    async with websockets.connect(
-        SAUC_WS_URL,
-        additional_headers=headers,
-        open_timeout=10,
-        ping_interval=None,
-    ) as ws:
-        logid = _get_websocket_response_header(ws, "X-Tt-Logid")
-        await ws.send(full_request_frame)
-        ack = _decode_sauc_payload(await ws.recv())
-        transcript = _extract_sauc_text(ack["payload"]) or transcript
-
-        sequence = 1
+    async def pcm_chunks():
         for offset in range(0, len(pcm_data), chunk_size):
-            chunk = pcm_data[offset: offset + chunk_size]
-            compressed_chunk = gzip.compress(chunk)
-            is_last = offset + chunk_size >= len(pcm_data)
-            flags = 0x02 if is_last else 0x00
-            header = _build_sauc_header(
-                message_type=0x02,
-                flags=flags,
-                serialization=0x00,
-                compression=0x01,
-            )
-            frame = _pack_sauc_frame(header, compressed_chunk)
-            await ws.send(frame)
+            yield pcm_data[offset : offset + chunk_size]
 
-            response = _decode_sauc_payload(await ws.recv())
-            max_sequence = max(max_sequence, response.get("sequence") or 0)
-            text = _extract_sauc_text(response["payload"]).strip()
-            if text:
-                transcript = text
-            if response.get("flags") == 0x03:
-                saw_final = True
-            sequence += 1
+    async for result in sauc_stream_realtime(pcm_chunks(), language=language):
+        text = str(result.get("text") or "").strip()
+        if text:
+            transcript = text
 
     return transcript, {
-        "requestId": request_id,
-        "connectId": connect_id,
-        "logid": logid,
-        "rawSequence": max_sequence,
-        "sawFinal": saw_final,
         "transport": "sauc_ws_streaming",
     }
 
 
-async def auc_submit_and_query(wav_path: Path, language: str | None = None):
-    ensure_ascii("VOLC_APP_ID", VOLC_APP_ID)
-    ensure_ascii("VOLC_ACCESS_TOKEN", VOLC_ACCESS_TOKEN)
-    ensure_ascii("AUC_RESOURCE_ID", AUC_RESOURCE_ID)
-
-    if not VOLC_APP_ID.isdigit():
-        raise RuntimeError("VOLC_APP_ID must be a numeric APPID, not an instance name.")
-    if not wav_path.exists():
-        raise RuntimeError(f"AUC wav file not found: {wav_path}")
-
-    request_id = str(uuid.uuid4())
-    audio_b64 = base64.b64encode(wav_path.read_bytes()).decode("ascii")
-
-    headers = {
-        "Content-Type": "application/json",
-        "X-Api-App-Key": VOLC_APP_ID,
-        "X-Api-Access-Key": VOLC_ACCESS_TOKEN,
-        "X-Api-Resource-Id": AUC_RESOURCE_ID,
-        "X-Api-Request-Id": request_id,
-        "X-Api-Sequence": "-1",
-    }
-
-    body = {
-        "user": {"uid": "wayfarer"},
-        "audio": {
-            "format": "wav",
-            "data": audio_b64,
-        },
-        "request": {
-            "model_name": "bigmodel",
-            "enable_itn": True,
-            "enable_punc": True,
-            "enable_ddc": False,
-            "show_utterances": False,
-        },
-    }
-
-    if language:
-        body["audio"]["language"] = language
-
-    timeout = httpx.Timeout(120.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        resp = await client.post(AUC_RECOGNIZE_FLASH_URL, headers=headers, json=body)
-
-    code = resp.headers.get("X-Api-Status-Code")
-    msg = resp.headers.get("X-Api-Message")
-    logid = resp.headers.get("X-Tt-Logid")
-
-    if code != "20000000":
-        raise RuntimeError(
-            f"AUC recognize failed: code={code}, msg={msg}, logid={logid}"
-        )
-
-    data = resp.json()
-    text = (data.get("result") or {}).get("text", "")
-    return text, {
-        "requestId": request_id,
-        "logid": logid,
-        "raw": data,
-        "transport": "flash_inline_audio",
-    }
-
-
-async def transcribe_wav_with_fallback(wav_path: Path, language: str | None = None):
-    try:
-        return await auc_submit_and_query(wav_path, language=language)
-    except RuntimeError as exc:
-        message = str(exc)
-        match = re.search(r"code=([^,\s]+), msg=(.*?), logid=", message)
-        code = match.group(1).strip() if match else None
-        msg = match.group(2).strip() if match else message
-        if not _is_auc_resource_not_granted(code, msg):
-            raise
-
-        transcript, debug = await sauc_submit_and_query_streaming(
-            wav_path,
-            language=language,
-        )
-        debug = {
-            **debug,
-            "fallbackFrom": "auc",
-            "fallbackReason": {
-                "code": code,
-                "message": msg,
-            },
-        }
-        return transcript, debug
+async def transcribe_wav_with_sauc(wav_path: Path, language: str | None = None):
+    return await sauc_submit_and_query_streaming(wav_path, language=language)
 
 
 async def sauc_stream_realtime(

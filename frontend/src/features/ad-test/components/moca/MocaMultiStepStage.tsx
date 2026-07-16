@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import VoiceRecordButton from "@features/ad-test/components/VoiceRecordButton";
 import { useMocaPromptFlowController } from "@features/ad-test/hooks/useMocaPromptFlowController";
 import {
@@ -21,20 +21,21 @@ import {
 } from "@shared/audio/transientAudio";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 import { useStreamAsr } from "@shared/asr/useStreamAsr";
-import { AsrTranscriptPanel } from "@shared/asr/AsrTranscriptPanel";
 import { useSerialRawRecorder } from "@features/ad-test/hooks/useSerialRawRecorder";
+import { useRealtimeAsrRecorderBridge } from "@features/ad-test/hooks/useRealtimeAsrRecorderBridge";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import {
   classifySerialSevensText,
   extractSerialSevensNumbers,
 } from "@features/ad-test/utils/serialSevensClassifier";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
-import MocaFamilyPromptShell from "@features/ad-test/components/moca/MocaFamilyPromptShell";
+import MocaLateStageOperatorFeedback from "@features/ad-test/components/moca/MocaLateStageOperatorFeedback";
+import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGuideCard";
+import { getSerialSevensRecordingGate } from "@features/ad-test/components/moca/serialSevensRecordingGate";
 
-const SERIAL_SEVENS_DEBUG_TAG = "serial7-ui-2026-05-27-01";
 const SERIAL_SEVENS_TARGET_COUNT = 5;
-const SERIAL_SEVENS_TIMEOUT_MS = 10_000;
-const HIDE_DEBUG_STEP_SKIP_FOR_DEMO = true;
+const SERIAL_SEVENS_SILENCE_NOTICE_MS = 10_000;
+type SerialStopReason = "manual_stop" | "complete" | "give_up";
 
 type MocaMultiStepStageProps = {
   battery: TestBattery;
@@ -50,7 +51,6 @@ type MocaMultiStepStageProps = {
     secondsLeft: number | null;
   }) => void;
   disabled?: boolean;
-  devPreviewMode?: boolean;
   serialSevensDirective?: {
     token: number;
     action: "replay_guidance" | "continue_listening" | "complete" | "give_up";
@@ -63,14 +63,12 @@ export default function MocaMultiStepStage({
   battery,
   stage,
   title,
-  description: _description,
   steps,
   autoPlayAudioUrl,
   onAutoPlayHandled,
   onAudioReady,
   onRecordingStateChange,
   disabled = false,
-  devPreviewMode = false,
   serialSevensDirective,
 }: MocaMultiStepStageProps) {
   const [stepIndex, setStepIndex] = useState(0);
@@ -79,6 +77,7 @@ export default function MocaMultiStepStage({
   const [isClickStepActive, setIsClickStepActive] = useState(false);
   const [isSubmittingStep, setIsSubmittingStep] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
+  const [promptPlaybackFailed, setPromptPlaybackFailed] = useState(false);
   const [serialRestartCount, setSerialRestartCount] = useState(0);
   const [serialRealtimeTranscript, setSerialRealtimeTranscript] = useState("");
   const [isDualRecording, setIsDualRecording] = useState(false);
@@ -92,8 +91,25 @@ export default function MocaMultiStepStage({
   const serialHeardNumbersRef = useRef<number[]>([]);
   const serialHintGivenRef = useRef(false);
   const serialActionLockRef = useRef(false);
+  const serialPromptCompletionCountRef = useRef(0);
+  const serialRestartCountRef = useRef(0);
+  const isSerialSevensStepRef = useRef(false);
+  const isDualRecordingRef = useRef(false);
   const transitionInProgressRef = useRef(false);
   const activityTokenRef = useRef(0);
+  const stopCurrentAudioRef = useRef<() => void>(() => {});
+  const stopDualRecordersRef = useRef<
+    (stopReason?: string, awaitFinalTranscript?: boolean) => Promise<string>
+  >(async () => "");
+  const startDualRecordersRef = useRef<(activityToken: number) => Promise<void>>(async () => {});
+  const playManagedAudioRef = useRef<
+    (url: string, onEnd?: () => void, onPlaybackStarted?: () => void) => void
+  >(() => {});
+  const resetSerialRuntimeRef = useRef<() => void>(() => {});
+  const handleClickCompleteRef = useRef<() => Promise<void>>(async () => {});
+  const handleSerialSevensStopAndSubmitRef = useRef<
+    (stopReason: SerialStopReason, shouldAdvanceStage: boolean, transcriptOverride?: string) => Promise<void>
+  >(async () => {});
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
   const {
@@ -118,6 +134,11 @@ export default function MocaMultiStepStage({
       window.clearTimeout(serialTimeoutRef.current);
       serialTimeoutRef.current = null;
     }
+  }
+
+  function showSerialSevensSilenceNotice() {
+    if (serialActionLockRef.current) return;
+    setErrorMessage("暂未识别到完整作答，请继续作答；完成后请点击“我说完了”。");
   }
 
   function resetSerialRuntime() {
@@ -159,18 +180,23 @@ export default function MocaMultiStepStage({
 
   const streamRecorder = useStreamAsr({
     stage: 6,
-    onTranscript: (text) => {
+    onTranscript: (text, isFinal) => {
       setSerialRealtimeTranscript(text);
-      if (!isSerialSevensStep || !isDualRecording || serialActionLockRef.current) {
+      if (
+        !isSerialSevensStepRef.current ||
+        !isDualRecordingRef.current ||
+        serialActionLockRef.current
+      ) {
         return;
       }
       clearSerialTimeout();
       serialTimeoutRef.current = window.setTimeout(() => {
-        if (serialActionLockRef.current) {
-          return;
-        }
-        void handleSerialSevensStopAndSubmit("timeout", true);
-      }, SERIAL_SEVENS_TIMEOUT_MS);
+        showSerialSevensSilenceNotice();
+      }, SERIAL_SEVENS_SILENCE_NOTICE_MS);
+
+      if (!isFinal) {
+        return;
+      }
 
       const currentText = text.trim();
       appendSerialTranscriptSegment(currentText);
@@ -181,13 +207,13 @@ export default function MocaMultiStepStage({
       ).filter((v, i, arr) => arr.indexOf(v) === i)
         .slice(0, SERIAL_SEVENS_TARGET_COUNT);
       if (serialHeardNumbersRef.current.length >= SERIAL_SEVENS_TARGET_COUNT) {
-        void handleSerialSevensStopAndSubmit("complete", true, currentText);
+        setErrorMessage("已识别到 5 个数字。确认作答结束后，请点击“我说完了”。");
         return;
       }
 
       const { classification } = classifySerialSevensText(currentText);
       if (classification === "give_up") {
-        void handleSerialSevensStopAndSubmit("give_up", true, currentText);
+        setErrorMessage("已识别到放弃作答。确认结束后，请点击“我说完了”。");
         return;
       }
       if (classification === "question" && !serialHintGivenRef.current) {
@@ -197,42 +223,17 @@ export default function MocaMultiStepStage({
     },
   });
   const rawRecorder = useSerialRawRecorder();
+  const voiceRealtimeAsr = useRealtimeAsrRecorderBridge(stage);
+  const rawRecorderRef = useRef(rawRecorder);
   const prepareForNextStep = useCallback(async () => {
     stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
     stepAudioTimerRef.current = [];
-    stopCurrentAudio();
+    stopCurrentAudioRef.current();
     cancelFlow();
     clearSerialTimeout();
-    await stopDualRecorders("stage_change");
+    await stopDualRecordersRef.current("stage_change");
     rawRecorder.clear();
-  }, [cancelFlow, rawRecorder]);
-
-  function resetDevPreviewRuntime() {
-    transitionInProgressRef.current = false;
-    stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
-    stepAudioTimerRef.current = [];
-    stopTransientAudioPlayback();
-    stopCurrentAudio();
-    cancelFlow();
-    clearSerialTimeout();
-    streamRecorder.stop();
-    streamRecorder.abort();
-    rawRecorder.clear();
-    const sharedCapture = sharedCaptureRef.current;
-    if (sharedCapture) {
-      sharedCapture.getTracks().forEach((track) => track.stop());
-      sharedCaptureRef.current = null;
-    }
-    resetSerialRuntime();
-    setIsDualRecording(false);
-    setIsSubmittingStep(false);
-    setIsWaitingNext(false);
-    setIsClickStepActive(false);
-    setTapFlash(false);
-    setSerialRealtimeTranscript("");
-    setErrorMessage("");
-    onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
-  }
+  }, [cancelFlow, rawRecorder.clear]);
 
   const currentStep = steps[stepIndex]!;
   const isLastStep = stepIndex >= steps.length - 1;
@@ -241,6 +242,10 @@ export default function MocaMultiStepStage({
     stage === 6 &&
     !isClickMode &&
     currentStep.audioAssets.some((name) => name.includes("06-4-serial-sevens"));
+  const isRealtimeAsrVoiceStep =
+    stage === 6 && !isClickMode && !isSerialSevensStep;
+  isSerialSevensStepRef.current = isSerialSevensStep;
+  isDualRecordingRef.current = isDualRecording;
   const voiceSequence = useMemo(
     () =>
       currentStep.audioAssets.map((name, index) => ({
@@ -248,6 +253,28 @@ export default function MocaMultiStepStage({
         delayMs: index === 0 ? 800 : 200,
       })),
     [battery, currentStep.audioAssets]
+  );
+
+  const startVoicePromptFlow = useCallback(
+    (items = voiceSequence) => {
+      setPromptPlaybackFailed(false);
+      startFlow(items, {
+        autoStartRecordingOnEnd: true,
+        onSequenceStart: () => {
+          setPromptPlaybackFailed(false);
+          setErrorMessage("");
+        },
+        onSequenceError: () => {
+          setPromptPlaybackFailed(true);
+          setErrorMessage("引导音频未播放，请检查网络或音量后重播当前提示语。");
+        },
+        onSequenceEnd: () => {
+          if (!isRealtimeAsrVoiceStep) return;
+          void startDualRecordersRef.current(activityTokenRef.current);
+        },
+      });
+    },
+    [isRealtimeAsrVoiceStep, startFlow, voiceSequence]
   );
 
   const resolveUrl = useCallback(
@@ -263,7 +290,11 @@ export default function MocaMultiStepStage({
     audioRef.current = null;
   }
 
-  function playManagedAudio(url: string, onEnd?: () => void) {
+  function playManagedAudio(
+    url: string,
+    onEnd?: () => void,
+    onPlaybackStarted?: () => void
+  ) {
     stopCurrentAudio();
     audioRef.current = null; // exclusiveAudio now owns the instance
     playExclusiveAudioUrl(url, {
@@ -271,77 +302,29 @@ export default function MocaMultiStepStage({
       stopOnDispose: false,
       onStarted: () => {
         dismissAudioAutoplayBlocked();
+        setPromptPlaybackFailed(false);
         setErrorMessage("");
+        onPlaybackStarted?.();
       },
       onEnded: () => { onEnd?.(); },
       onError: () => {
         notifyAudioAutoplayBlocked();
-        setErrorMessage("提示音播放失败，请点击页面后重试。");
-        onEnd?.();
+        setPromptPlaybackFailed(true);
+        setErrorMessage("引导音频未播放，请检查网络或音量后重播当前提示语。");
       },
-    });
-  }
-
-  function playDevPreviewAudio(url: string, onEnd?: () => void) {
-    stopCurrentAudio();
-    const audio = new Audio(url);
-    audio.preload = "auto";
-    audioRef.current = audio;
-
-    const release = () => {
-      if (audioRef.current === audio) {
-        audioRef.current = null;
-      }
-    };
-
-    audio.onended = () => {
-      release();
-      onEnd?.();
-    };
-    audio.onerror = () => {
-      release();
-      setErrorMessage("提示音播放失败，请点击重播");
-      onEnd?.();
-    };
-
-    void audio.play().catch((err) => {
-      if (audioRef.current !== audio) return;
-      setErrorMessage(`提示音播放被浏览器拦截: ${String(err).slice(0, 80)}`);
-    });
-  }
-
-  function playDevPreviewSequence(
-    urls: string[],
-    activityToken: number,
-    index = 0,
-    onDone?: () => void
-  ) {
-    if (!isActivityCurrent(activityToken)) return;
-    const url = urls[index];
-    if (!url) {
-      onDone?.();
-      return;
-    }
-    playDevPreviewAudio(url, () => {
-      if (!isActivityCurrent(activityToken)) return;
-      const nextIndex = index + 1;
-      if (nextIndex >= urls.length) {
-        onDone?.();
-        return;
-      }
-      const timer = window.setTimeout(() => {
-        playDevPreviewSequence(urls, activityToken, nextIndex, onDone);
-      }, 200);
-      stepAudioTimerRef.current.push(timer);
     });
   }
 
   // ===== 鍙岃矾褰曢煶鎺у埗 =====
 
-  async function stopDualRecorders(stopReason: string = "manual_stop") {
+  async function stopDualRecorders(
+    stopReason: string = "manual_stop",
+    awaitFinalTranscript = false
+  ) {
     clearSerialTimeout();
-    streamRecorder.stop();
-    streamRecorder.abort();
+    const finalTranscriptPromise = awaitFinalTranscript
+      ? streamRecorder.stop()
+      : (streamRecorder.abort(), Promise.resolve(""));
     await rawRecorder.stop(stopReason as Parameters<typeof rawRecorder.stop>[0]);
     const sharedCapture = sharedCaptureRef.current;
     if (sharedCapture) {
@@ -349,7 +332,9 @@ export default function MocaMultiStepStage({
       sharedCaptureRef.current = null;
     }
     setIsDualRecording(false);
+    isDualRecordingRef.current = false;
     onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+    return finalTranscriptPromise;
   }
 
   async function debugPauseRecording() {
@@ -370,6 +355,7 @@ export default function MocaMultiStepStage({
       sharedCaptureRef.current = null;
     }
     setIsDualRecording(false);
+    isDualRecordingRef.current = false;
     setIsSubmittingStep(false);
     setIsWaitingNext(false);
     setIsClickStepActive(false);
@@ -405,16 +391,16 @@ export default function MocaMultiStepStage({
         return;
       }
       setIsDualRecording(true);
+      isDualRecordingRef.current = true;
       onRecordingStateChange?.({ isRecording: true, secondsLeft: null });
-      clearSerialTimeout();
-      // Release action lock so the new recording session can process transcripts
-      serialActionLockRef.current = false;
-      serialTimeoutRef.current = window.setTimeout(() => {
-        if (serialActionLockRef.current) {
-          return;
-        }
-        void handleSerialSevensStopAndSubmit("timeout", true);
-      }, SERIAL_SEVENS_TIMEOUT_MS);
+      if (isSerialSevensStep) {
+        clearSerialTimeout();
+        // Release action lock so the new recording session can process transcripts
+        serialActionLockRef.current = false;
+        serialTimeoutRef.current = window.setTimeout(() => {
+          showSerialSevensSilenceNotice();
+        }, SERIAL_SEVENS_SILENCE_NOTICE_MS);
+      }
       return;
     } catch (err) {
       if (sharedCaptureRef.current) {
@@ -443,15 +429,20 @@ export default function MocaMultiStepStage({
     const activityToken = beginActivity();
     transitionInProgressRef.current = false;
     clickTimestampsRef.current = [];
-    setTapFlash(false);
-    setIsClickStepActive(false);
-    setIsWaitingNext(false);
-    setIsSubmittingStep(false);
-    setErrorMessage("");
-    setSerialRestartCount(0);
-    setSerialRealtimeTranscript("");
-    resetSerialRuntime();
-    setIsDualRecording(false);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setTapFlash(false);
+      setIsClickStepActive(false);
+      setIsWaitingNext(false);
+      setIsSubmittingStep(false);
+      setErrorMessage("");
+      setPromptPlaybackFailed(false);
+      setSerialRestartCount(0);
+      setSerialRealtimeTranscript("");
+      setIsDualRecording(false);
+      isDualRecordingRef.current = false;
+    });
+    resetSerialRuntimeRef.current();
 
     void (async () => {
       await prepareForNextStep();
@@ -461,14 +452,16 @@ export default function MocaMultiStepStage({
         const [introUrl, sequenceUrl] = currentStep.audioAssets.map((name) => resolveUrl(name));
         const playTimer = window.setTimeout(() => {
           if (cancelled || !isActivityCurrent(activityToken)) return;
-          playManagedAudio(introUrl, () => {
+          playManagedAudioRef.current(introUrl, () => {
             const seqTimer = window.setTimeout(() => {
               if (cancelled || !isActivityCurrent(activityToken)) return;
-              clickStartTimeRef.current = performance.now();
-              setIsClickStepActive(true);
-              playManagedAudio(sequenceUrl, () => {
+              playManagedAudioRef.current(sequenceUrl, () => {
                 setIsClickStepActive(false);
-                void handleClickComplete();
+                void handleClickCompleteRef.current();
+              }, () => {
+                if (cancelled || !isActivityCurrent(activityToken)) return;
+                clickStartTimeRef.current = performance.now();
+                setIsClickStepActive(true);
               });
             }, 200);
             stepAudioTimerRef.current.push(seqTimer);
@@ -478,7 +471,7 @@ export default function MocaMultiStepStage({
         return;
       }
 
-      startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
+      startVoicePromptFlow();
     })();
 
     return () => {
@@ -489,79 +482,105 @@ export default function MocaMultiStepStage({
     };
   }, [
     currentStep.audioAssets,
-    handleClickComplete,
+    beginActivity,
+    isActivityCurrent,
     isClickMode,
     prepareForNextStep,
     resolveUrl,
-    startFlow,
+    startVoicePromptFlow,
     stepIndex,
     voiceSequence,
   ]);
 
   useEffect(() => {
     return () => {
-    beginActivity();
+      beginActivity();
       transitionInProgressRef.current = true;
       clearSerialTimeout();
       stopCurrentAudio();
       stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
       cancelFlow();
-      void stopDualRecorders("unmount").finally(() => {
-        rawRecorder.clear();
+      void stopDualRecordersRef.current("unmount").finally(() => {
+        rawRecorderRef.current.clear();
       });
     };
-  }, [cancelFlow]);
+  }, [beginActivity, cancelFlow]);
 
   // ===== 绯荤粺鎵撴柇锛氬厛鍋滃綍闊筹紝鍐嶆挱绯荤粺闊抽 =====
   useEffect(() => {
     if (!serialSevensDirective || !isSerialSevensStep) return;
     if (transitionInProgressRef.current) return;
-    setSerialRealtimeTranscript((serialSevensDirective.transcript || "").trim());
+    const resetSubmittingUi = () => {
+      queueMicrotask(() => {
+        setIsSubmittingStep(false);
+        setIsWaitingNext(false);
+      });
+    };
+    queueMicrotask(() => {
+      setSerialRealtimeTranscript((serialSevensDirective.transcript || "").trim());
+    });
     serialHeardNumbersRef.current = Array.isArray(serialSevensDirective.heardNumbers)
       ? [...serialSevensDirective.heardNumbers]
       : [];
 
     if (serialSevensDirective.action === "complete") {
-      setIsSubmittingStep(false);
-      setIsWaitingNext(false);
-      void stopDualRecorders("complete");
+      resetSubmittingUi();
+      queueMicrotask(() => {
+        void stopDualRecordersRef.current("complete");
+      });
       return;
     }
     if (serialSevensDirective.action === "give_up") {
-      setIsSubmittingStep(false);
-      setIsWaitingNext(false);
+      resetSubmittingUi();
       return;
     }
-    setIsSubmittingStep(false);
-    setIsWaitingNext(false);
+    resetSubmittingUi();
 
     if (serialSevensDirective.action === "replay_guidance") {
       serialActionLockRef.current = false;
       serialHintGivenRef.current = true;
       const activityToken = beginActivity();
       void (async () => {
-        await stopDualRecorders("replay_guidance");
+        await stopDualRecordersRef.current("replay_guidance");
         if (!isActivityCurrent(activityToken)) return;
         stopTransientAudioPlayback();
         cancelFlow();
-        startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
+        startVoicePromptFlow();
       })();
       return;
     }
     if (serialSevensDirective.action === "continue_listening") {
       serialActionLockRef.current = false;
-      setSerialRestartCount((prev) => prev + 1);
+      queueMicrotask(() => {
+        setSerialRestartCount((prev) => prev + 1);
+      });
     }
-  }, [cancelFlow, isSerialSevensStep, serialSevensDirective, startFlow, voiceSequence]);
+  }, [
+    beginActivity,
+    cancelFlow,
+    isActivityCurrent,
+    isSerialSevensStep,
+    serialSevensDirective,
+    startVoicePromptFlow,
+  ]);
 
   useEffect(() => {
-    if (!isSerialSevensStep) return;
-    const trigger = autoStartCount + serialRestartCount;
-    if (trigger <= 0) return;
+    const gate = getSerialSevensRecordingGate({
+      isSerialSevensStep,
+      autoStartCount,
+      serialRestartCount,
+      previous: {
+        promptCompletionCount: serialPromptCompletionCountRef.current,
+        restartCount: serialRestartCountRef.current,
+      },
+    });
+    serialPromptCompletionCountRef.current = gate.next.promptCompletionCount;
+    serialRestartCountRef.current = gate.next.restartCount;
+    if (!gate.shouldStart) return;
     if (transitionInProgressRef.current) return;
     const activityToken = beginActivity();
-    void startDualRecorders(activityToken);
-  }, [autoStartCount, beginActivity, isSerialSevensStep, serialRestartCount, startDualRecorders]);
+    void startDualRecordersRef.current(activityToken);
+  }, [autoStartCount, beginActivity, isSerialSevensStep, serialRestartCount]);
 
   useEffect(
     () =>
@@ -583,14 +602,14 @@ export default function MocaMultiStepStage({
       stepAudioTimerRef.current = [];
       cancelFlow();
       if (isDualRecording || streamRecorder.status === "recording") {
-        await stopDualRecorders("stage_change");
+        await stopDualRecordersRef.current("stage_change");
         await new Promise<void>((resolve) => {
           window.setTimeout(resolve, 0);
         });
       }
-      rawRecorder.clear();
+      rawRecorderRef.current.clear();
     });
-  }, [cancelFlow, isDualRecording, stopDualRecorders, streamRecorder.status]);
+  }, [beginActivity, cancelFlow, isDualRecording, streamRecorder.status]);
 
   function handleClickButton() {
     if (isSubmittingStep) return;
@@ -609,15 +628,6 @@ export default function MocaMultiStepStage({
     stepAudioTimerRef.current = [];
     setIsSubmittingStep(true);
     setErrorMessage("");
-
-    if (devPreviewMode) {
-      setIsSubmittingStep(false);
-      setIsWaitingNext(false);
-      if (!isLastStep) {
-        setStepIndex((prev) => prev + 1);
-      }
-      return;
-    }
 
     try {
       await reportClick({
@@ -647,19 +657,21 @@ export default function MocaMultiStepStage({
     if (!isActivityCurrent(activityToken)) return;
     stopTransientAudioPlayback();
     cancelFlow();
-    startFlow(voiceSequence, { autoStartRecordingOnEnd: !devPreviewMode });
+    startVoicePromptFlow();
   }
 
   async function handleSerialSevensStopAndSubmit(
-    stopReason: "manual_stop" | "complete" | "give_up" | "timeout",
+    stopReason: SerialStopReason,
     shouldAdvanceStage: boolean,
     transcriptOverride: string = ""
   ) {
     if (serialActionLockRef.current) return;
     serialActionLockRef.current = true;
-    const finalTranscript = getCurrentSerialTranscript(transcriptOverride);
+    const saucFinalTranscript = await stopDualRecorders(stopReason, true);
+    const finalTranscript = getCurrentSerialTranscript(
+      transcriptOverride || saucFinalTranscript
+    );
     appendSerialTranscriptSegment(finalTranscript);
-    await stopDualRecorders(stopReason);
     const audioBlob = rawRecorder.getMergedBlob();
     const segmentMeta = rawRecorder.getSegmentsMeta();
     const combinedTranscript = buildCombinedSerialTranscript("");
@@ -675,6 +687,15 @@ export default function MocaMultiStepStage({
 
   async function handleDualRecordingStop() {
     await handleSerialSevensStopAndSubmit("manual_stop", true);
+  }
+
+  async function handleRealtimeVoiceStop() {
+    if (!isDualRecording || isSubmittingStep) return;
+    setIsSubmittingStep(true);
+    const transcript = await stopDualRecorders("manual_stop", true);
+    const audioBlob = rawRecorder.getMergedBlob();
+    rawRecorder.clear();
+    await handleRecordingComplete(audioBlob, transcript, "sauc_realtime");
   }
 
   async function submitSerialSevensAudio(
@@ -697,11 +718,16 @@ export default function MocaMultiStepStage({
       advanceImmediately: shouldAdvanceStage,
       interactionMode: "serial_sevens",
       transcriptText: streamText || undefined,
+      transcriptSource: "sauc_realtime",
       _segmentMeta: segmentMeta,
     });
   }
 
-  async function handleRecordingComplete(audioBlob: Blob) {
+  async function handleRecordingComplete(
+    audioBlob: Blob,
+    transcriptText?: string,
+    transcriptSource?: "sauc_realtime"
+  ) {
     stopTransientAudioPlayback();
     stopCurrentAudio();
     stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
@@ -713,6 +739,8 @@ export default function MocaMultiStepStage({
       await onAudioReady(audioBlob, {
         shouldAdvanceStage: true,
         advanceImmediately: true,
+        transcriptText,
+        transcriptSource,
       });
       return;
     }
@@ -720,65 +748,41 @@ export default function MocaMultiStepStage({
     await onAudioReady(audioBlob, {
       shouldAdvanceStage: false,
       advanceImmediately: true,
+      transcriptText,
+      transcriptSource,
     });
     setIsSubmittingStep(false);
     setIsWaitingNext(false);
     setStepIndex((prev) => prev + 1);
   }
 
-  async function handleSkipStep() {
-    await prepareForNextStep();
-    streamRecorder.stop();
-    stopTransientAudioPlayback();
-    setErrorMessage("");
-    setIsSubmittingStep(false);
-    setIsWaitingNext(false);
-    setIsClickStepActive(false);
-    setIsDualRecording(false);
-    setSerialRealtimeTranscript("");
-    if (!isLastStep) {
-      setStepIndex((prev) => prev + 1);
-    }
-  }
+  useLayoutEffect(() => {
+    stopCurrentAudioRef.current = stopCurrentAudio;
+    stopDualRecordersRef.current = stopDualRecorders;
+    startDualRecordersRef.current = startDualRecorders;
+    playManagedAudioRef.current = playManagedAudio;
+    resetSerialRuntimeRef.current = resetSerialRuntime;
+    rawRecorderRef.current = rawRecorder;
+    handleClickCompleteRef.current = handleClickComplete;
+    handleSerialSevensStopAndSubmitRef.current = handleSerialSevensStopAndSubmit;
+  });
 
   async function handleReplayPrompt() {
     const activityToken = beginActivity();
-    if (devPreviewMode) {
-      resetDevPreviewRuntime();
-      if (!isActivityCurrent(activityToken)) return;
-      if (isClickMode) {
-        const [introUrl, sequenceUrl] = currentStep.audioAssets.map((name) => resolveUrl(name));
-        playDevPreviewSequence([introUrl], activityToken, 0, () => {
-          if (!isActivityCurrent(activityToken)) return;
-          clickStartTimeRef.current = performance.now();
-          setIsClickStepActive(true);
-          playDevPreviewSequence([sequenceUrl], activityToken, 0, () => {
-            setIsClickStepActive(false);
-          });
-        });
-        return;
-      }
-      playDevPreviewSequence(
-        currentStep.audioAssets.map((name) => resolveUrl(name)),
-        activityToken
-      );
-      return;
-    } else {
-      await prepareForNextStep();
-    }
+    await prepareForNextStep();
     if (!isActivityCurrent(activityToken)) return;
 
     if (isClickMode) {
       const [introUrl, sequenceUrl] = currentStep.audioAssets.map((name) => resolveUrl(name));
       playManagedAudio(introUrl, () => {
         if (!isActivityCurrent(activityToken)) return;
-        clickStartTimeRef.current = performance.now();
-        setIsClickStepActive(true);
         playManagedAudio(sequenceUrl, () => {
           setIsClickStepActive(false);
-          if (!devPreviewMode) {
-            void handleClickComplete();
-          }
+          void handleClickComplete();
+        }, () => {
+          if (!isActivityCurrent(activityToken)) return;
+          clickStartTimeRef.current = performance.now();
+          setIsClickStepActive(true);
         });
       });
       return;
@@ -788,16 +792,15 @@ export default function MocaMultiStepStage({
       ...item,
       delayMs: index === 0 ? 0 : item.delayMs,
     }));
-    startFlow(immediateSequence, {
-      autoStartRecordingOnEnd: !devPreviewMode,
-    });
+    startVoicePromptFlow(immediateSequence);
   }
 
-  const replayPromptButton = devPreviewMode ? (
+  const replayPromptButton = promptPlaybackFailed ? (
     <button
       type="button"
+      aria-label="重播"
       onClick={() => void handleReplayPrompt()}
-      className="rounded-full border border-emerald-200 bg-emerald-50 px-5 py-2 text-sm font-semibold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-100"
+      className="rounded-full border border-emerald-200 bg-emerald-50 px-5 py-2 text-[0px] font-semibold text-emerald-700 shadow-sm transition-colors hover:bg-emerald-100 after:text-sm after:content-['重播']"
     >
       播放/重播当前提示语
     </button>
@@ -808,10 +811,12 @@ export default function MocaMultiStepStage({
       stage={stage}
       title={title}
       totalStages={MOCA_TOTAL_STAGES}
+      compact
       description={`${stepIndex + 1} / ${steps.length}`}
+      participantTitle={`第 ${stage}-${stepIndex + 1} 题`}
       footer={
         isClickMode ? (
-          <div className="flex flex-col items-center gap-4">
+          <div className="moca-participant-stage-footer flex flex-col items-center gap-4">
             <button
               type="button"
               onClick={isClickStepActive ? handleClickButton : undefined}
@@ -832,130 +837,67 @@ export default function MocaMultiStepStage({
             </p>
             {replayPromptButton}
           </div>
-        ) : devPreviewMode ? (
+        ) : promptPlaybackFailed ? (
           <div className="flex justify-center pb-2">{replayPromptButton}</div>
-        ) : isSerialSevensStep ? (
+        ) : isSerialSevensStep || isRealtimeAsrVoiceStep ? (
           <MocaFamilyActionButton
             label={streamRecorder.status === "recording" || isDualRecording ? "我说完了" : "认真倾听指导语后作答"}
-            onClick={streamRecorder.status === "recording" || isDualRecording ? () => void handleDualRecordingStop() : undefined}
+            onClick={
+              streamRecorder.status === "recording" || isDualRecording
+                ? isSerialSevensStep
+                  ? () => void handleDualRecordingStop()
+                  : () => void handleRealtimeVoiceStop()
+                : undefined
+            }
             disabled={disabled || !(streamRecorder.status === "recording" || isDualRecording)}
             active={streamRecorder.status === "recording" || isDualRecording}
           />
         ) : (
           <VoiceRecordButton
-            onRecordingComplete={handleRecordingComplete}
+            onRecordingComplete={(audioBlob) =>
+              handleRecordingComplete(
+                audioBlob,
+                stage === 7 ? voiceRealtimeAsr.getRealtimeTranscript() : undefined,
+                stage === 7 ? "sauc_realtime" : undefined
+              )
+            }
             onRecordingStateChange={onRecordingStateChange}
-            disabled={disabled || isPromptBusy || isWaitingNext || isSubmittingStep}
+            disabled={
+              disabled ||
+              isPromptBusy ||
+              promptPlaybackFailed ||
+              isWaitingNext ||
+              isSubmittingStep
+            }
             autoStopOnSilence={false}
             autoStart
             autoStartTrigger={autoStartCount + serialRestartCount}
             variant="wechatTap"
+            onRecorderStreamStart={
+              stage === 7 ? voiceRealtimeAsr.onRecorderStreamStart : undefined
+            }
+            onRecorderStreamStop={
+              stage === 7 ? voiceRealtimeAsr.onRecorderStreamStop : undefined
+            }
           />
         )
       }
     >
-      <div className="flex min-h-[30vh] flex-col items-center justify-center gap-4">
-        <div className="rounded-full border border-slate-200 bg-white px-5 py-2 text-sm font-medium text-slate-500 shadow-sm">
-          认真倾听语音提示后作答
-        </div>
-        {!isSerialSevensStep ? (
-          <>
-            {!isClickMode ? (
-              <div className="w-full max-w-3xl rounded-[1.75rem] border border-slate-200 bg-white px-6 py-5 text-center shadow-sm">
-                <div className="text-sm font-semibold tracking-[0.2em] text-slate-500">
-                  当前小题
-                </div>
-                <div className="mt-3 text-2xl font-semibold tracking-tight text-slate-900">
-                  {currentStep.label}
-                </div>
-                {!isClickStepActive ? (
-                  <div className="mt-3 text-sm text-slate-500">
-                    {isSubmittingStep
-                      ? "录音已提交，等待后台确认..."
-                      : devPreviewMode
-                        ? "开发预览：点击下方按钮播放提示语，不会自动录音或保存"
-                        : "引导语播放结束后会自动开始录音"}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            <div className="flex items-center gap-2 text-xs text-slate-400">
-              {steps.map((_, index) => (
-                <span
-                  key={index}
-                  className={`h-2 w-2 rounded-full ${
-                    index === stepIndex
-                      ? "bg-emerald-500"
-                      : index < stepIndex
-                        ? "bg-slate-300"
-                        : "bg-slate-200"
-                  }`}
-                />
-              ))}
-            </div>
-            {!isClickMode && !isClickStepActive ? (
-              <p className="text-sm text-slate-400">
-                {stepIndex + 1} / {steps.length} -
-                {isSubmittingStep
-                  ? " 录音已提交，等待后台确认..."
-                  : devPreviewMode
-                    ? " 开发预览：点击下方按钮播放提示语，不会自动录音或保存"
-                    : " 引导语播放结束后会自动开始录音"}
-              </p>
-            ) : null}
-            {isClickMode && !isClickStepActive && !isWaitingNext ? (
-              <p className="text-sm text-slate-400">请仔细倾听语音提示后作答</p>
-            ) : null}
-          </>
-        ) : null}
-        {isSerialSevensStep ? (
-          <MocaFamilyPromptShell
-            transcriptPanel={
-              <AsrTranscriptPanel
-                status={
-                  streamRecorder.status === "recording" || isDualRecording
-                    ? "recording"
-                    : streamRecorder.status === "connecting"
-                      ? "connecting"
-                      : "idle"
-                }
-                transcript={
-                  streamRecorder.transcript.trim() || serialRealtimeTranscript.trim()
-                }
-                error={streamRecorder.error || null}
-                debug={streamRecorder.debug}
-                label="实时 ASR 转写"
-                showDebug={false}
-                debugTag={SERIAL_SEVENS_DEBUG_TAG}
-              />
-            }
-            statusText={
-              isSubmittingStep
-                ? "录音已提交，等待后台确认"
+      <div className="moca-participant-stage-body flex min-h-[30vh] flex-1 flex-col items-center justify-center gap-4">
+        <MocaPromptGuideCard
+          isPromptPlaying={isPromptBusy}
+          readyText={isClickMode ? "请按要求点击下方按钮" : "请开始作答"}
+        />
+        {isSerialSevensStep || isRealtimeAsrVoiceStep ? (
+          <MocaLateStageOperatorFeedback
+            status={
+              streamRecorder.status === "recording" || isDualRecording
+                ? "recording"
                 : streamRecorder.status === "connecting"
-                  ? "正在连接实时识别"
-                  : rawRecorder.getSegmentCount() > 0
-                    ? `已收集 ${rawRecorder.getSegmentCount()} 段录音`
-                    : null
+                  ? "connecting"
+                  : "idle"
             }
-          />
-        ) : null}
-        {!isClickMode && !isSerialSevensStep && import.meta.env.DEV ? (
-          <AsrTranscriptPanel
-            status="idle"
-            transcript=""
-            error={null}
-            debug={{
-              hasToken: false,
-              wsUrl: "",
-              inputSampleRate: 0,
-              inputRms: 0,
-              sentChunks: 0,
-              serverReceivedChunks: 0,
-            }}
-            label="录音题调试面板"
-            showDebug={false}
-            debugTag={`stage${stage}-step${stepIndex + 1}-voice-ui`}
+            inputLevel={streamRecorder.debug.inputRms}
           />
         ) : null}
         {errorMessage || streamRecorder.error ? (
@@ -965,16 +907,6 @@ export default function MocaMultiStepStage({
             ) : null}
             {errorMessage ? <p>[errorMessage] {errorMessage}</p> : null}
           </div>
-        ) : null}
-        {!HIDE_DEBUG_STEP_SKIP_FOR_DEMO && import.meta.env.DEV && steps.length > 1 && !isLastStep ? (
-          <button
-            type="button"
-            onClick={handleSkipStep}
-            className="rounded-full border border-dashed border-amber-300 bg-amber-50 px-4 py-1.5 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-100"
-            title="调试用：跳过当前小题"
-          >
-            跳过当前小题 ({stepIndex + 1}/{steps.length})
-          </button>
         ) : null}
       </div>
     </MocaStageFrame>

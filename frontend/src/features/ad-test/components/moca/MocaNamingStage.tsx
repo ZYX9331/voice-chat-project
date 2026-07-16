@@ -17,6 +17,7 @@ import {
 } from "@shared/audio/transientAudio";
 import { useMocaPromptFlowController } from "@features/ad-test/hooks/useMocaPromptFlowController";
 import { preheatAudioUrl } from "@shared/audio/preheatedAudio";
+import { useRealtimeAsrRecorderBridge } from "@features/ad-test/hooks/useRealtimeAsrRecorderBridge";
 
 const NAMING_ITEM_INITIAL_PROMPT_DELAY_MS = 400;
 const NAMING_ITEM_FOLLOWUP_PROMPT_DELAY_MS = 700;
@@ -52,8 +53,7 @@ export default function MocaNamingStage({
 
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
-  const startFlowRef = useRef(startFlow);
-  startFlowRef.current = startFlow;
+  const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
 
   function ensurePreloadedImage(url: string) {
     const existing = imagePromiseRef.current.get(url);
@@ -72,25 +72,21 @@ export default function MocaNamingStage({
 
   // Preload all naming images on mount
   useEffect(() => {
+    const imagePromises = imagePromiseRef.current;
     for (const item of MOCA_NAMING_ITEMS) {
       void ensurePreloadedImage(
         getAssessmentBankAssetUrl(battery, item.assetPath)
       ).catch(() => {});
     }
     return () => {
-      imagePromiseRef.current.clear();
+      imagePromises.clear();
     };
   }, [battery]);
 
-  const onAutoPlayHandledRef = useRef(onAutoPlayHandled);
-  onAutoPlayHandledRef.current = onAutoPlayHandled;
-
-  // Consume autoPlayAudioUrl (stage intro handled by AdTestPage)
-  // Using ref to avoid re-running on every AdTestPage render
   useEffect(() => {
     if (!autoPlayAudioUrl.trim()) return;
-    onAutoPlayHandledRef.current();
-  }, [autoPlayAudioUrl]);
+    onAutoPlayHandled();
+  }, [autoPlayAudioUrl, onAutoPlayHandled]);
 
   // Play naming item audio via exclusiveAudio when currentIndex or battery changes
   useEffect(() => {
@@ -102,7 +98,9 @@ export default function MocaNamingStage({
         ? NAMING_ITEM_INITIAL_PROMPT_DELAY_MS
         : NAMING_ITEM_FOLLOWUP_PROMPT_DELAY_MS;
 
-    setIsPreparingPrompt(true);
+    queueMicrotask(() => {
+      if (!cancelled) setIsPreparingPrompt(true);
+    });
 
     void (async () => {
       try {
@@ -119,7 +117,7 @@ export default function MocaNamingStage({
         });
         if (cancelled || playbackTokenRef.current !== playbackToken) return;
 
-        startFlowRef.current(
+        startFlow(
           [{ audioUrl }],
           { autoStartRecordingOnEnd: true }
         );
@@ -134,7 +132,7 @@ export default function MocaNamingStage({
     return () => {
       cancelled = true;
     };
-  }, [battery, currentItem.audioAssetName, imageSrc]);
+  }, [battery, currentIndex, currentItem.audioAssetName, imageSrc, startFlow]);
 
   // Subscribe to transient audio stop (e.g., stage transition)
   useEffect(
@@ -160,6 +158,8 @@ export default function MocaNamingStage({
         itemLabel: currentItem.label,
         stageKind: "moca_naming",
       },
+      transcriptText: realtimeAsr.getRealtimeTranscript(),
+      transcriptSource: "sauc_realtime",
     });
     if (!isLastItem) {
       setCurrentIndex((index) => index + 1);
@@ -172,25 +172,28 @@ export default function MocaNamingStage({
       title="命名"
       totalStages={MOCA_TOTAL_STAGES}
       description="依次看 3 张动物图，说出对应名称。"
+      compact
       footer={
         <VoiceRecordButton
           onRecordingComplete={handleRecordingComplete}
           onRecordingStateChange={onRecordingStateChange}
           disabled={disabled || isPreparingPrompt || isPromptBusy}
           autoStopOnSilence={false}
-          autoStart
-          autoStartTrigger={autoStartCount}
-          variant="wechatTap"
-        />
+            autoStart
+            autoStartTrigger={autoStartCount}
+            variant="wechatTap"
+            onRecorderStreamStart={realtimeAsr.onRecorderStreamStart}
+            onRecorderStreamStop={realtimeAsr.onRecorderStreamStop}
+          />
       }
     >
       <div className="flex items-center justify-center">
-        <div className="w-full max-w-2xl overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
-          <div className="flex h-[min(50vh,calc(100vh-24rem))] min-h-[16rem] items-center justify-center p-5">
+        <div className="w-full max-w-5xl overflow-hidden rounded-[1.75rem] border border-slate-200 bg-white shadow-sm">
+          <div className="flex h-[min(48vh,40rem)] min-h-[16rem] items-center justify-center p-5">
             <img
               key={imageSrc}
               src={imageSrc}
-              alt={currentItem.label}
+              alt=""
               className="max-h-full max-w-full object-contain"
             />
           </div>

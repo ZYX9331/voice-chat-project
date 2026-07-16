@@ -8,13 +8,10 @@ from app.core.config import (
     ARK_API_KEY,
     ARK_BASE_URL,
     ARK_MODEL,
-    STORE_FILE,
-    TMP_DIR,
-    VOLC_ACCESS_TOKEN,
-    VOLC_APP_ID,
 )
 from app.core.models import SessionSettingsRequest
 from app.core.storage import load_store
+from app.features.audio.service import has_sauc_env
 from app.features.auth.service import get_user_from_authorization
 from app.features.sessions.package_service import (
     export_companion_session_package,
@@ -26,6 +23,7 @@ from app.features.sessions.service import (
     list_sessions_meta as list_sessions_meta_service,
     update_session_settings as update_session_settings_service,
 )
+from app.features.tts.service import has_tts_env
 
 
 def get_router(store_lock):
@@ -42,11 +40,10 @@ def get_router(store_lock):
         data = load_store()
         return {
             "ok": True,
-            "tmp_dir": str(TMP_DIR),
-            "store_file": str(STORE_FILE),
             "session_count": len(data.get("sessions", {})),
-            "has_auc_env": bool(VOLC_APP_ID and VOLC_ACCESS_TOKEN),
+            "has_sauc_env": has_sauc_env(),
             "has_chat_model": bool(ARK_API_KEY and ARK_MODEL and ARK_BASE_URL),
+            "has_tts_env": has_tts_env(),
         }
 
     @router.get("/sessions")

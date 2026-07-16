@@ -2,22 +2,28 @@ import base64
 import hashlib
 import hmac
 import json
-import secrets
 import time
 
 from app.features.auth.storage import (
-    DEFAULT_HASH_ITERATIONS,
     add_user,
-    compute_password_hash,
     find_user_by_id,
     find_user_by_username,
     normalize_username,
+    replace_password_hash,
+)
+from app.features.auth.passwords import (
+    argon2id_needs_rehash,
+    hash_password,
+    verify_argon2id_password,
+    verify_legacy_pbkdf2_password,
 )
 from app.core.config import AUTH_SECRET, AUTH_TOKEN_TTL_SEC
 
 _TOKEN_PREFIX = "v1"
 _MIN_USERNAME_LEN = 3
 _MIN_PASSWORD_LEN = 6
+_MAX_PASSWORD_LEN = 128
+_PUBLIC_REGISTER_ROLES = {"user", "clinician"}
 
 
 def _b64encode(data: bytes) -> str:
@@ -77,38 +83,75 @@ def authenticate_user(username: str, password: str) -> dict | None:
     user = find_user_by_username(normalize_username(username))
     if not user:
         return None
-    salt = user.get("salt") or ""
-    stored_hash = user.get("passwordHash") or ""
-    iterations = int(user.get("iterations") or DEFAULT_HASH_ITERATIONS)
-    computed = compute_password_hash(password, salt, iterations)
-    if not hmac.compare_digest(computed, stored_hash):
+    stored_hash = str(user.get("passwordHash") or "")
+    if user.get("passwordAlgorithm") == "argon2id":
+        if not verify_argon2id_password(password, stored_hash):
+            return None
+        if argon2id_needs_rehash(stored_hash):
+            return replace_password_hash(str(user.get("id") or ""), hash_password(password)) or user
+        return user
+
+    try:
+        iterations = int(user.get("iterations") or 100000)
+    except (TypeError, ValueError):
         return None
-    return user
+    if not verify_legacy_pbkdf2_password(
+        password,
+        stored_hash,
+        str(user.get("salt") or ""),
+        iterations,
+    ):
+        return None
+    return replace_password_hash(str(user.get("id") or ""), hash_password(password)) or user
 
 
 def validate_registration_input(username: str, password: str) -> tuple[bool, str, str, str]:
     norm = normalize_username(username)
-    pwd = (password or "").strip()
+    pwd = password or ""
     if not norm:
         return False, "username is required", "", ""
     if len(norm) < _MIN_USERNAME_LEN:
         return False, f"username must be at least {_MIN_USERNAME_LEN} characters", "", ""
     if not pwd:
         return False, "password is required", "", ""
-    if len(pwd) < _MIN_PASSWORD_LEN:
-        return False, f"password must be at least {_MIN_PASSWORD_LEN} characters", "", ""
+    if len(pwd) < _MIN_PASSWORD_LEN or len(pwd) > _MAX_PASSWORD_LEN:
+        return (
+            False,
+            f"password must be {_MIN_PASSWORD_LEN}-{_MAX_PASSWORD_LEN} characters",
+            "",
+            "",
+        )
     return True, "", norm, pwd
 
 
-def register_user(username: str, password: str) -> dict:
+def normalize_public_register_role(role: str | None) -> str:
+    normalized = (role or "user").strip().lower()
+    if normalized not in _PUBLIC_REGISTER_ROLES:
+        raise ValueError("unsupported registration role")
+    return normalized
+
+
+def register_user(
+    username: str,
+    password: str,
+    role: str | None = None,
+    organization: str | None = None,
+) -> dict:
     ok, msg, norm, pwd = validate_registration_input(username, password)
     if not ok:
         raise ValueError(msg)
+    normalized_role = normalize_public_register_role(role)
+    clean_organization = (organization or "").strip()
+    if normalized_role == "clinician" and not clean_organization:
+        raise ValueError("organization is required for clinician registration")
     if find_user_by_username(norm):
         raise ValueError("username already exists")
-    salt = secrets.token_hex(16)
-    password_hash = compute_password_hash(pwd, salt, DEFAULT_HASH_ITERATIONS)
-    return add_user(norm, salt, password_hash, DEFAULT_HASH_ITERATIONS, role="admin")
+    return add_user(
+        norm,
+        hash_password(pwd),
+        role=normalized_role,
+        organization=clean_organization,
+    )
 
 
 def get_user_from_token(token: str) -> dict | None:
@@ -140,8 +183,11 @@ def is_admin(user: dict | None) -> bool:
 
 
 def sanitize_user(user: dict) -> dict:
-    return {
+    data = {
         "id": user.get("id"),
         "username": user.get("username"),
         "role": user.get("role") or "user",
     }
+    if user.get("organization"):
+        data["organization"] = user.get("organization")
+    return data

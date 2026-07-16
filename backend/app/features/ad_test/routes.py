@@ -35,6 +35,8 @@ from app.features.ad_test.service import (
     get_ad_test_model_history,
     get_ad_test_patient_detail,
     get_ad_test_session_detail,
+    get_operator_start_prefill,
+    get_start_prefill_defaults_for_role,
     get_stage3_snapshot,
     get_ad_test_report,
     get_any_ad_test_session_detail,
@@ -43,19 +45,20 @@ from app.features.ad_test.service import (
     list_all_ad_test_patients,
     list_all_ad_test_sessions,
     merge_ad_test_stage_result_fields,
+    override_ad_test_stage_score,
     record_ad_test_chat_turn,
     record_ad_test_audio_metadata,
     record_ad_test_click,
     record_ad_test_stage_result,
     start_ad_test_session,
     store_ad_test_audio,
+    set_ad_test_report_lock,
     update_moca_serial_sevens_runtime,
     update_ad_test_auto_score,
 )
 from app.features.ad_test.export_service import export_ad_test_session_audio_zip
 from app.features.ad_test.prompts import get_stage_system_prompt
 from app.features.audio.service import (
-    auc_submit_and_query,
     build_ad_test_audio_paths,
     build_audio_registry_item,
     build_public_audio_urls,
@@ -63,7 +66,6 @@ from app.features.audio.service import (
     convert_webm_to_wav,
     ensure_ffmpeg,
     persist_uploaded_audio,
-    require_auc_env,
     require_sauc_env,
     sauc_stream_realtime,
     sauc_submit_and_query_streaming,
@@ -94,6 +96,40 @@ def get_router(store_lock):
         if not user:
             raise HTTPException(status_code=401, detail="invalid token")
         return user
+
+    def get_ad_test_role(user: dict) -> str:
+        return str(user.get("role") or "").strip().lower()
+
+    def require_ad_test_operator(authorization: str | None):
+        user = require_user(authorization)
+        if get_ad_test_role(user) not in {"user", "clinician", "admin"}:
+            raise HTTPException(status_code=403, detail="ad test access required")
+        return user
+
+    def is_self_assessment_user(user: dict) -> bool:
+        return get_ad_test_role(user) == "user"
+
+    def get_self_assessment_patient_id(user: dict) -> str:
+        patient_id = str(user.get("id") or "").strip()
+        if not patient_id:
+            raise HTTPException(status_code=401, detail="invalid token")
+        return patient_id
+
+    def resolve_session_patient_id(user: dict, requested_patient_id: str) -> str:
+        if is_self_assessment_user(user):
+            return get_self_assessment_patient_id(user)
+        patient_id = (requested_patient_id or "").strip()
+        if not patient_id:
+            raise HTTPException(status_code=400, detail="participant ID is required")
+        return patient_id
+
+    def require_patient_access(user: dict, patient_id: str) -> str:
+        normalized_patient_id = (patient_id or "").strip()
+        if is_self_assessment_user(user):
+            own_patient_id = get_self_assessment_patient_id(user)
+            if normalized_patient_id != own_patient_id:
+                raise HTTPException(status_code=403, detail="self assessment access required")
+        return normalized_patient_id
 
     def require_admin(authorization: str | None):
         user = require_user(authorization)
@@ -232,14 +268,39 @@ def get_router(store_lock):
         payload: StartAdTestSessionRequest,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         try:
             async with store_lock:
-                metadata = payload.dict(exclude={"userId"}, exclude_none=True)
+                metadata = payload.model_dump(exclude={"userId"}, exclude_none=True)
+                prefill_defaults = get_start_prefill_defaults_for_role(user.get("role"))
+                if is_self_assessment_user(user):
+                    for field, value in prefill_defaults.items():
+                        metadata[field] = str(metadata.get(field) or "").strip() or value
+                if metadata.get("testBattery") == "moca-8.3-mandarin":
+                    if not str(metadata.get("orientationLocationName") or "").strip():
+                        raise HTTPException(
+                            status_code=400,
+                            detail="开始 MoCA 8.3 前，请先填写定向题地点名称。",
+                        )
+                    if not str(metadata.get("orientationLocationCity") or "").strip():
+                        raise HTTPException(
+                            status_code=400,
+                            detail="开始 MoCA 8.3 前，请先填写定向题所在城市。",
+                        )
+                    from datetime import datetime
+                    from zoneinfo import ZoneInfo
+
+                    now = datetime.now(ZoneInfo("Asia/Shanghai"))
+                    weekday_map = {0: "一", 1: "二", 2: "三", 3: "四", 4: "五", 5: "六", 6: "日"}
+                    metadata["orientationYear"] = now.year
+                    metadata["orientationMonth"] = now.month
+                    metadata["orientationDate"] = now.day
+                    metadata["orientationWeekday"] = weekday_map[now.weekday()]
                 session = start_ad_test_session(
                     user.get("id"),
-                    payload.userId,
+                    resolve_session_patient_id(user, payload.userId),
                     metadata=metadata,
+                    prefill_defaults=prefill_defaults,
                 )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -251,12 +312,24 @@ def get_router(store_lock):
             "patientId": session.get("patientId"),
         }
 
+    @router.get("/api/v1/ad-test/operator-start-prefill")
+    async def get_operator_start_prefill_route(
+        authorization: str | None = Header(default=None),
+    ):
+        user = require_ad_test_operator(authorization)
+        async with store_lock:
+            prefill = get_operator_start_prefill(
+                str(user.get("id") or ""),
+                get_start_prefill_defaults_for_role(user.get("role")),
+            )
+        return {"ok": True, "prefill": prefill}
+
     @router.get("/api/v1/ad-test/session/{session_id}")
     async def get_session(
         session_id: str,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         async with store_lock:
             session = get_ad_test_session_detail(user.get("id"), session_id)
         if not session:
@@ -268,7 +341,7 @@ def get_router(store_lock):
         session_id: str,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         async with store_lock:
             report = get_ad_test_report(user.get("id"), session_id)
         if not report:
@@ -280,7 +353,8 @@ def get_router(store_lock):
         patient_id: str,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
+        patient_id = require_patient_access(user, patient_id)
         try:
             async with store_lock:
                 items = list_ad_test_sessions_by_patient(user.get("id"), patient_id)
@@ -290,7 +364,7 @@ def get_router(store_lock):
 
     @router.get("/api/v1/ad-test/patients")
     async def list_patients(authorization: str | None = Header(default=None)):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         async with store_lock:
             items = list_ad_test_patients(user.get("id"))
         return {"ok": True, "items": items}
@@ -315,7 +389,8 @@ def get_router(store_lock):
         patient_id: str,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
+        patient_id = require_patient_access(user, patient_id)
         async with store_lock:
             patient = get_ad_test_patient_detail(user.get("id"), patient_id)
         if not patient:
@@ -365,6 +440,52 @@ def get_router(store_lock):
         if not report:
             raise HTTPException(status_code=404, detail="ad test session not found")
         return {"ok": True, **report}
+
+    @router.post("/admin/ad-test/sessions/{session_id}/stages/{stage}/score-override")
+    async def admin_override_stage_score(
+        session_id: str,
+        stage: int,
+        payload: dict,
+        authorization: str | None = Header(default=None),
+    ):
+        user = require_admin(authorization)
+        try:
+            async with store_lock:
+                session = override_ad_test_stage_score(
+                    session_id,
+                    stage,
+                    payload.get("overrideScore", payload.get("score")),
+                    payload.get("reason") or "",
+                    user.get("id"),
+                    user.get("username"),
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not session:
+            raise HTTPException(status_code=404, detail="ad test session not found")
+        return {"ok": True, **session}
+
+    @router.post("/admin/ad-test/sessions/{session_id}/report-lock")
+    async def admin_set_report_lock(
+        session_id: str,
+        payload: dict,
+        authorization: str | None = Header(default=None),
+    ):
+        user = require_admin(authorization)
+        try:
+            async with store_lock:
+                session = set_ad_test_report_lock(
+                    session_id,
+                    payload.get("locked", True),
+                    payload.get("reason") or "",
+                    user.get("id"),
+                    user.get("username"),
+                )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not session:
+            raise HTTPException(status_code=404, detail="ad test session not found")
+        return {"ok": True, **session}
 
     @router.get("/admin/ad-test/sessions/{session_id}/audio-export.zip")
     async def admin_export_session_audio(
@@ -441,7 +562,7 @@ def get_router(store_lock):
         payload: AdTestStageResultRequest,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         try:
             async with store_lock:
                 session = record_ad_test_stage_result(
@@ -462,7 +583,7 @@ def get_router(store_lock):
         payload: AdTestClickRequest,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         try:
             async with store_lock:
                 session = record_ad_test_click(
@@ -483,7 +604,7 @@ def get_router(store_lock):
         session_id: str | None = None,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         async with store_lock:
             payload = get_stage3_snapshot(user.get("id"), session_id)
         if not payload:
@@ -495,7 +616,7 @@ def get_router(store_lock):
         payload: AdTestStageCompleteRequest,
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         try:
             async with store_lock:
                 session = complete_ad_test_stage(
@@ -515,7 +636,7 @@ def get_router(store_lock):
         stage: int = Form(...),
         authorization: str | None = Header(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         audio_bytes = await audio.read()
 
         try:
@@ -543,10 +664,11 @@ def get_router(store_lock):
         systemPromptOverride: str | None = Form(default=None),
         authorization: str | None = Header(default=None),
         transcriptText: str | None = Form(default=None),
+        transcriptSource: str | None = Form(default=None),
         submissionMeta: str | None = Form(default=None),
         segmentMeta: str | None = Form(default=None),
     ):
-        user = require_user(authorization)
+        user = require_ad_test_operator(authorization)
         if stage not in range(1, 12):
             raise HTTPException(status_code=400, detail="stage must be between 1 and 11")
 
@@ -588,10 +710,7 @@ def get_router(store_lock):
             assistant_parts: list[str] = []
             streamed_patient_text = ""
             try:
-                if serial_mode:
-                    require_sauc_env()
-                else:
-                    require_auc_env()
+                require_sauc_env()
                 skip_llm = should_skip_ad_test_llm(stage, battery)
                 if not skip_llm:
                     require_ark_env()
@@ -609,14 +728,15 @@ def get_router(store_lock):
                 )
 
                 stream_transcript = (transcriptText or "").strip()
-                if serial_mode:
-                    backend_transcript, _asr_debug = await sauc_submit_and_query_streaming(
+                if isinstance(transcriptSource, str) and transcriptSource.strip() == "sauc_realtime":
+                    transcript = stream_transcript
+                    transcript_source = "sauc_realtime"
+                else:
+                    transcript, _asr_debug = await sauc_submit_and_query_streaming(
                         wav_path,
                         language="zh-CN",
                     )
-                    transcript = (backend_transcript or "").strip() or stream_transcript
-                else:
-                    transcript, _asr_debug = await auc_submit_and_query(wav_path)
+                    transcript_source = "sauc_upload"
                 transcript = (transcript or "").strip() or "（未识别到清晰语音）"
 
                 yield sse_event(
@@ -725,6 +845,7 @@ def get_router(store_lock):
                     "contentType": audio.content_type or "audio/webm",
                     "sizeBytes": stored_size,
                     "transcript": transcript,
+                    "transcriptSource": transcript_source,
                     "assistantReply": assistant_text,
                     "quality": {
                         "sizeBytes": stored_size,
@@ -740,9 +861,9 @@ def get_router(store_lock):
                             ad_test_audio_item["submissionMeta"] = parsed_submission_meta
                     except (json.JSONDecodeError, TypeError):
                         pass
-                if serial_mode:
-                    ad_test_audio_item["transcriptSource"] = "backend_asr"
+                if stream_transcript:
                     ad_test_audio_item["streamTranscript"] = stream_transcript
+                if serial_mode:
                     ad_test_audio_item["serialSevensMeta"] = {
                         "hasStreamText": bool(stream_transcript),
                         "sessionId": session_id,

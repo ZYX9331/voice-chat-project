@@ -633,6 +633,32 @@
   line-height: 1.65;
 }
 
+.auth-register-switch-note {
+  margin: -2px 0 0;
+  display: grid;
+  gap: 4px;
+  color: var(--auth-text-faint);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.auth-inline-link {
+  width: fit-content;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--auth-sage);
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.auth-inline-link:hover {
+  color: var(--auth-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .auth-submit {
   min-height: 52px;
   margin-top: 4px;

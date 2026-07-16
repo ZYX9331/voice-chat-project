@@ -40,6 +40,8 @@ type StageChatRecord = {
 export type StageConversationTurn = {
   userText: string;
   userAudioUrl?: string;
+  userLabel?: string;
+  historicalTranscriptOnly?: boolean;
   assistantText: string;
   assistantAudioUrl?: string;
   createdAt?: string;
@@ -49,6 +51,7 @@ export type MocaStageCriterion = {
   label: string;
   passed: boolean;
   detail?: string;
+  tone?: "positive" | "negative" | "neutral";
 };
 
 export type MocaStageEvaluation = {
@@ -56,9 +59,36 @@ export type MocaStageEvaluation = {
   criteria: MocaStageCriterion[];
 };
 
+export type MocaManualScoreOverride = {
+  originalScore: number;
+  overrideScore: number;
+  reason: string;
+  updatedAt?: string;
+  operatorUserId?: string;
+  operatorUsername?: string;
+};
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   return value as Record<string, unknown>;
+}
+
+function readAttemptText(value: unknown) {
+  const attempts = Array.isArray(value) ? value : [];
+  return attempts
+    .map((item) => {
+      const row = asRecord(item) || {};
+      const text = String(row.text || "").trim();
+      const type = String(row.answer_type || "").trim();
+      const source = String(row.evaluation_source || "").trim();
+      const reason = String(row.scoring_reason || "").trim();
+      if (!text && !type) return "";
+      const tags = [type, source].filter(Boolean).join(" / ");
+      const main = tags ? `${text || "未作答"}（${tags}）` : text;
+      return reason ? `${main}；理由：${reason}` : main;
+    })
+    .filter(Boolean)
+    .join(" / ");
 }
 
 export function isMocaBattery(detail: AdminAdSessionDetail | null) {
@@ -97,8 +127,30 @@ export function getStageResult(detail: AdminAdSessionDetail | null, stage: numbe
   return asRecord(entry?.result);
 }
 
+export function getMocaStageManualOverride(
+  detail: AdminAdSessionDetail | null,
+  stage: number
+): MocaManualScoreOverride | null {
+  const result = getStageResult(detail, stage);
+  const override = asRecord(result?.manualScoreOverride);
+  const originalScore = override?.originalScore;
+  const overrideScore = override?.overrideScore;
+  if (typeof originalScore !== "number" || typeof overrideScore !== "number") return null;
+  return {
+    originalScore,
+    overrideScore,
+    reason: String(override?.reason || ""),
+    updatedAt: typeof override?.updatedAt === "string" ? override.updatedAt : undefined,
+    operatorUserId:
+      typeof override?.operatorUserId === "string" ? override.operatorUserId : undefined,
+    operatorUsername:
+      typeof override?.operatorUsername === "string" ? override.operatorUsername : undefined,
+  };
+}
+
 export function getMocaStageScore(detail: AdminAdSessionDetail | null, stage: number) {
   const result = getStageResult(detail, stage);
+  const manualOverride = getMocaStageManualOverride(detail, stage);
   const rawScore = result?.score;
   const rawMaxScore = result?.maxScore;
   const defaultMaxScoreByStage: Record<number, number> = {
@@ -115,7 +167,7 @@ export function getMocaStageScore(detail: AdminAdSessionDetail | null, stage: nu
     11: 6,
   };
   return {
-    score: typeof rawScore === "number" ? rawScore : 0,
+    score: manualOverride?.overrideScore ?? (typeof rawScore === "number" ? rawScore : 0),
     maxScore:
       typeof rawMaxScore === "number" ? rawMaxScore : (defaultMaxScoreByStage[stage] ?? 1),
   };
@@ -171,11 +223,11 @@ export function getMocaStageEvaluation(
       },
       {
         label: "圆外连线是否做到没有交叉",
-        passed: !Boolean(scoring.hasCrossing),
+        passed: !scoring.hasCrossing,
       },
       {
         label: "是否没有回到起点重复连线",
-        passed: !Boolean(scoring.returnedToStart),
+        passed: !scoring.returnedToStart,
       },
     ];
     return {
@@ -353,12 +405,37 @@ export function getMocaStageEvaluation(
   }
 
   if (stage === 8) {
-    const validTerms = Array.isArray(result.validTerms)
-      ? (result.validTerms as unknown[]).map((item) => String(item))
+    const wordResults = Array.isArray(result.wordResults) ? result.wordResults : [];
+    const stableTranscripts = Array.isArray(result.transcripts)
+      ? (result.transcripts as unknown[])
+          .map((item) => String(item).trim())
+          .filter(Boolean)
       : [];
-    const invalidTerms = Array.isArray(result.invalidTerms)
-      ? (result.invalidTerms as unknown[]).map((item) => String(item))
-      : [];
+    const wordCriteria: MocaStageCriterion[] = wordResults
+      .map((item, index): MocaStageCriterion | null => {
+        const row = asRecord(item) || {};
+        const word = String(row.word || "").trim();
+        if (!word) return null;
+        const isVegetable = Boolean(row.is_vegetable);
+        const source = String(row.source || "").trim();
+        const canonical = String(row.canonical || "").trim();
+        const isUnresolved = source === "unresolved";
+        const sourceLabel =
+          source === "local" ? "本地词库确认" : source === "llm" ? "LLM 判定" : "待确认";
+        return {
+          label: word,
+          passed: isVegetable,
+          tone: isVegetable ? "positive" : isUnresolved ? "neutral" : "negative",
+          detail: isVegetable
+            ? `转写词 ${index + 1} · ${sourceLabel}${
+                canonical && canonical !== word ? ` · 规范名：${canonical}` : ""
+              }`
+            : `转写词 ${index + 1} · ${sourceLabel}${
+                isUnresolved ? "，未计入蔬菜数量" : "，不是蔬菜"
+              }`,
+        };
+      })
+      .filter((item): item is MocaStageCriterion => item !== null);
     return {
       summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 1}。60 秒内说出 11 个及以上不同蔬菜记 1 分。`,
       criteria: [
@@ -367,52 +444,101 @@ export function getMocaStageEvaluation(
           passed: Number(result.validCount || 0) >= 11,
           detail: `有效 ${String(result.validCount ?? 0)} 个；重复 ${String(result.repetitionCount ?? 0)} 个`,
         },
-        {
-          label: "识别到的有效蔬菜",
-          passed: validTerms.length > 0,
-          detail: validTerms.join("、") || "暂无",
-        },
-        {
-          label: "非蔬菜或未识别词",
-          passed: invalidTerms.length === 0,
-          detail: invalidTerms.join("、") || "无",
-        },
+        ...(wordCriteria.length > 0
+          ? wordCriteria
+          : [
+              {
+                label: "稳定转写",
+                passed: stableTranscripts.length > 0,
+                tone: "neutral" as const,
+                detail: stableTranscripts.join("、") || "未收到可用于判定的稳定转写",
+              },
+            ]),
       ],
     };
   }
 
   if (stage === 9) {
-    const example = asRecord(result.example) || {};
     const items = Array.isArray(result.items) ? result.items : [];
     return {
-      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 2}。只对后两道正式题计分。`,
-      criteria: [
-        {
-          label: "示例：桔子和香蕉",
-          passed: Boolean(example.isCorrect),
-          detail: `回答：${String(example.transcript || "未作答")}`,
-        },
-        ...items.map((item, index) => {
+      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 2}。按标准试卷两道正式题计分。`,
+      criteria: items.map((item, index) => {
           const row = asRecord(item) || {};
+          const attemptText = readAttemptText(row.attempts) || String(row.transcript || "").trim();
           return {
             label: `正式题 ${index + 1}：${String(row.label || "-")}`,
             passed: Boolean(row.isCorrect),
-            detail: `回答：${String(row.transcript || "未作答")}`,
+            detail: `回答：${attemptText || "未作答"}`,
           };
         }),
-      ],
     };
   }
 
   if (stage === 10) {
+    const wordBreakdown = Array.isArray(result.wordBreakdown) ? result.wordBreakdown : [];
+    const mis = asRecord(result.mis);
+    const freeScore = typeof result.freeScore === "number" ? result.freeScore : Number(result.score || 0);
+    const misTotal = typeof mis?.misTotal === "number" ? mis.misTotal : 0;
     const recalledWords = Array.isArray(result.recalledWords)
       ? (result.recalledWords as unknown[]).map((item) => String(item))
       : [];
     const missingWords = Array.isArray(result.missingWords)
       ? (result.missingWords as unknown[]).map((item) => String(item))
       : [];
+    if (wordBreakdown.length > 0) {
+      const transcriptEntries = Array.isArray(result.transcriptEntries)
+        ? result.transcriptEntries
+        : [];
+      const stageLabelMap: Record<string, string> = {
+        free_recall: "自由回忆",
+        category_cued: "类别提示后",
+        multiple_choice_cued: "多选提示后",
+        not_recalled: "未回忆",
+      };
+      const criteria = wordBreakdown.map((item) => {
+        const row = asRecord(item) || {};
+        const recallStage = String(row.recallStage || "not_recalled");
+        return {
+          label: String(row.target || "-"),
+          passed: Number(row.mocaScore || 0) > 0,
+          detail: `${stageLabelMap[recallStage] || recallStage}；MoCA ${String(row.mocaScore ?? 0)} 分；MIS ${String(row.misScore ?? 0)} 分${
+            row.usedAlternateCue ? "；使用备用提示" : ""
+          }`,
+        };
+      });
+      const auditDetail = transcriptEntries
+        .map((item) => {
+          const row = asRecord(item) || {};
+          const text = String(row.text || "").trim();
+          if (!text) return "";
+          const source = String(row.evaluation_source || "").trim();
+          const matched = Array.isArray(row.matched_words)
+            ? (row.matched_words as unknown[]).map((word) => String(word)).join("、")
+            : "";
+          const target = String(row.target_word || "").trim();
+          const correct =
+            typeof row.is_correct === "boolean" ? (row.is_correct ? "正确" : "未命中") : "";
+          const review = row.review_required
+            ? `需复核：${String(row.review_reason || "原因未说明")}`
+            : "";
+          return `${String(row.step || "-")}：${text}（${[matched || target, correct, source, review].filter(Boolean).join(" / ")}）`;
+        })
+        .filter(Boolean)
+        .join("；");
+      if (auditDetail) {
+        criteria.push({
+          label: "分段识别与判定审计",
+          passed: true,
+          detail: auditDetail,
+        });
+      }
+      return {
+        summary: `MoCA 自由回忆 ${freeScore}/5；MIS ${misTotal}/15（MIS 不并入 /30）。`,
+        criteria,
+      };
+    }
     return {
-      summary: `本题得分 ${result.score ?? 0}/${result.maxScore ?? 5}。自由回忆每个正确词记 1 分。`,
+      summary: `MoCA 自由回忆 ${freeScore}/5；MIS ${misTotal}/15（MIS 不并入 /30）。`,
       criteria: [
         {
           label: "成功自由回忆的词语",
@@ -443,7 +569,8 @@ export function getMocaStageEvaluation(
       criteria: order.map(([key, label]) => {
         const row = asRecord(details[key]) || {};
         const expected = row.expected == null ? "-" : String(row.expected);
-        const answered = row.answered == null ? "未记录" : String(row.answered);
+        const rawAnswer = row.rawResponse ?? row.answered;
+        const answered = rawAnswer == null ? "未记录" : String(rawAnswer);
         return {
           label,
           passed: Boolean(row.isCorrect),
@@ -573,11 +700,14 @@ export function groupStageConversationTurns(detail: AdminAdSessionDetail | null)
     const upload = uploadByMessageId.get(msg.id);
     const stage = Number(upload?.stage || 0);
     if (!stage) continue;
+    if (stage === 9 && upload?.submissionKind === "practice") continue;
     const next = messages[i + 1];
     const list = map.get(stage) || [];
     list.push({
       userText: (msg.text || "").trim() || upload?.transcript?.trim() || "",
       userAudioUrl: upload?.playbackUrl || upload?.publicUrl,
+      userLabel: upload?.submissionLabel,
+      historicalTranscriptOnly: Boolean(upload?.historicalTranscriptOnly),
       assistantText:
         (next?.role === "assistant" ? next.text : undefined)?.trim() ||
         upload?.assistantReply?.trim() ||
@@ -631,6 +761,14 @@ export function formatStageScore(
   }
 
   if (isMocaBattery(detail)) {
+    if (stage === 10) {
+      const mis = asRecord(result.mis);
+      const freeScore = typeof result.freeScore === "number" ? result.freeScore : result.score;
+      const misTotal = mis?.misTotal;
+      return `MoCA 自由回忆 ${typeof freeScore === "number" ? freeScore : "-"}/5 · MIS ${
+        typeof misTotal === "number" ? misTotal : "-"
+      }/15（MIS 不并入 /30）`;
+    }
     if (stage === 3) {
       const scoring = asRecord(result.scoring);
       const outline = scoring?.outlineScore;
@@ -648,6 +786,12 @@ export function formatStageScore(
     }
     const score = result.score;
     const maxScore = result.maxScore;
+    const manualOverride = getMocaStageManualOverride(detail, stage);
+    if (manualOverride) {
+      return `人工覆盖 ${manualOverride.overrideScore}/${
+        typeof maxScore === "number" ? maxScore : "-"
+      } · 原自动 ${manualOverride.originalScore}`;
+    }
     if (typeof score === "number") {
       return `\u5f97\u5206 ${score}/${typeof maxScore === "number" ? maxScore : "-"}`;
     }

@@ -93,6 +93,7 @@ export interface AdTestAudioReadyOptions {
   skipAudioUpload?: boolean;
   interactionMode?: AdTestAudioInteractionMode;
   transcriptText?: string;
+  transcriptSource?: "sauc_realtime";
   _submissionMeta?: Record<string, unknown>;
   _segmentMeta?: Array<{
     segmentIndex: number;

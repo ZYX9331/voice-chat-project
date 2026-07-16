@@ -11,28 +11,23 @@ Currently, two official plugins are available:
 
 The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
 
-## 临时公网演示（ngrok）
+## 本机开发
 
-1. 启动后端并使用 ngrok 暴露后端端口（例如 8001）。
-2. 将 `frontend/.env.example` 复制为 `frontend/.env.local`，并设置：
-   `VITE_API_BASE=https://your-backend-ngrok-url`
-3. 启动前端后，使用 ngrok 暴露前端端口（例如 5173）。
-4. 在后端环境变量中设置允许的前端来源（示例）：
-   `ALLOW_ORIGINS=https://your-frontend-ngrok-url`
+在 `frontend` 目录运行：
 
-## 单 ngrok 临时公网演示
+```powershell
+npm.cmd run dev
+```
 
-1. 启动后端：
-   `uvicorn main:app --host 0.0.0.0 --port 8001 --reload`
-2. 启动前端：
-   `npm run dev`
-3. 启动 ngrok（只暴露前端 5173）：
-   `ngrok http 5173`
-4. 后端环境变量 `NGROK_PUBLIC_URL` 填写“前端 ngrok 公网地址”。
-5. 因为现在只有一个公网地址，前端不再需要 `VITE_API_BASE`。
-6. 如果保留 `frontend/.env.example`，在单 ngrok 方案下不是必需。
+Vite 只服务本机请求，并把 `apiProxyPrefixes.ts` 中的 API 前缀代理到 `http://127.0.0.1:8001`。后端应在 `backend` 目录使用下列命令启动：
 
-为什么不用双 ngrok：同时维护两个公网地址容易出错且本地端口冲突。
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env --reload
+```
+
+## 生产 API
+
+前端始终使用相对 URL，同源请求由 `functions/[[path]].ts` 转发。Cloudflare Pages 的 `BACKEND_ORIGIN` 必须作为 Secret 配置为当前可达的 HTTPS 后端入口。不得使用前端环境变量覆盖 API 地址，也不得把裸 IP、ngrok 或临时 Tunnel 地址写入前端代码或文档。
 
 ## Expanding the ESLint configuration
 

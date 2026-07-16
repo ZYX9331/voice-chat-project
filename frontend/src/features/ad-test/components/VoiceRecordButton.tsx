@@ -12,7 +12,7 @@ const WAVE_DELAYS_MS = [0, 80, 160, 240, 320, 400, 480];
 const PROTECTION_MS = 1000;
 
 export interface VoiceRecordButtonProps {
-  onRecordingComplete: (audioBlob: Blob) => void;
+  onRecordingComplete: (audioBlob: Blob) => void | Promise<void>;
   maxSeconds?: number;
   showCountdown?: boolean;
   disabled?: boolean;
@@ -25,6 +25,8 @@ export interface VoiceRecordButtonProps {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
+  onRecorderStreamStart?: (stream: MediaStream) => void | Promise<void>;
+  onRecorderStreamStop?: () => string | undefined | Promise<string | undefined>;
 }
 
 export default function VoiceRecordButton({
@@ -38,9 +40,33 @@ export default function VoiceRecordButton({
   autoStartTrigger = 0,
   variant = "default",
   onRecordingStateChange,
+  onRecorderStreamStart,
+  onRecorderStreamStop,
 }: VoiceRecordButtonProps) {
+  const handleRecorderStreamStart = useCallback(
+    async (stream: MediaStream) => {
+      if (!onRecorderStreamStart) return;
+      const asrStream = new MediaStream(
+        stream.getTracks().map((track) => track.clone())
+      );
+      try {
+        await onRecorderStreamStart(asrStream);
+      } catch (error) {
+        asrStream.getTracks().forEach((track) => track.stop());
+        throw error;
+      }
+    },
+    [onRecorderStreamStart]
+  );
+  const handleRecorderStreamStop = useCallback(async () => {
+    await onRecorderStreamStop?.();
+  }, [onRecorderStreamStop]);
   const { status, audioBlob, errorMessage, inputLevel, start, stop, reset } =
-    useAudioRecorder({ autoStopOnSilence });
+    useAudioRecorder({
+      autoStopOnSilence,
+      onStreamReady: handleRecorderStreamStart,
+      onStreamStopped: handleRecorderStreamStop,
+    });
   const isRecording = status === "recording";
   const hasTimeLimit = typeof maxSeconds === "number" && maxSeconds > 0;
   const protectedUntilRef = useRef(0);

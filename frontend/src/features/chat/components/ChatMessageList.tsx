@@ -5,6 +5,10 @@ import { requestFullTts } from "@features/chat/api/chatApi";
 import { resolveAudioUrl } from "@features/chat/utils/chatUtils";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
+import {
+  speakWithBrowserTts,
+  stopBrowserTtsPlayback,
+} from "@shared/audio/browserTts";
 
 type ChatMessageListProps = {
   messages: ChatMsg[];
@@ -49,16 +53,34 @@ export default function ChatMessageList({
     "“请用一句话介绍你自己。”",
   ];
 
+  function replayWithBrowserTts(spoken: string) {
+    const started = speakWithBrowserTts(spoken, {
+      onStarted: () => dismissAudioAutoplayBlocked(),
+      onError: () => notifyAudioAutoplayBlocked(),
+    });
+    if (!started) {
+      notifyAudioAutoplayBlocked();
+    }
+  }
+
   async function replayAudio(message: ChatMsg, audioSrc?: string) {
+    const spoken = (message.text || "").trim();
+
     if (audioSrc) {
+      stopBrowserTtsPlayback();
       playExclusiveAudioUrl(audioSrc, {
         unlockAudio,
         onStarted: () => dismissAudioAutoplayBlocked(),
-        onError: () => notifyAudioAutoplayBlocked(),
+        onError: () => {
+          if (spoken) {
+            replayWithBrowserTts(spoken);
+            return;
+          }
+          notifyAudioAutoplayBlocked();
+        },
       });
       return;
     }
-    const spoken = (message.text || "").trim();
     if (!spoken) {
       return;
     }
@@ -69,15 +91,18 @@ export default function ChatMessageList({
         cacheKey: message.id,
         messageId: currentSessionId ? message.id : undefined,
       });
-      if (!generatedAudioUrl) return;
+      if (!generatedAudioUrl) {
+        replayWithBrowserTts(spoken);
+        return;
+      }
       onMessageAudioUrl?.(message.id, generatedAudioUrl);
       playExclusiveAudioUrl(resolveAudioUrl(generatedAudioUrl), {
         unlockAudio,
         onStarted: () => dismissAudioAutoplayBlocked(),
-        onError: () => notifyAudioAutoplayBlocked(),
+        onError: () => replayWithBrowserTts(spoken),
       });
     } catch {
-      notifyAudioAutoplayBlocked();
+      replayWithBrowserTts(spoken);
     }
   }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { trackMediaStream, untrackMediaStream } from "@shared/audio/exclusiveAudio";
 
 export type SegmentStopReason =
@@ -22,8 +22,6 @@ export type SegmentMeta = {
 };
 
 export function useSerialRawRecorder() {
-  const [isRecording, setIsRecording] = useState(false);
-
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const segmentsRef = useRef<Blob[][]>([]);
@@ -57,9 +55,6 @@ export function useSerialRawRecorder() {
   const cleanupMedia = useCallback(() => {
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state === "recording") {
-      try {
-        recorder.requestData();
-      } catch {}
       recorder.stop();
     }
     mediaRecorderRef.current = null;
@@ -79,16 +74,11 @@ export function useSerialRawRecorder() {
         stopReasonRef.current = stopReason;
         const recorder = mediaRecorderRef.current;
         if (!recorder || recorder.state !== "recording") {
-          setIsRecording(false);
           resolve();
           return;
         }
         stopResolveRef.current = resolve;
-        try {
-          recorder.requestData();
-        } catch {}
         recorder.stop();
-        setIsRecording(false);
       });
     },
     []  // 不依赖 saveCurrentSegment——由 onstop 统一落段
@@ -137,6 +127,7 @@ export function useSerialRawRecorder() {
         }
         const reason = stopReasonRef.current;
         saveCurrentSegment(reason);
+        cleanupMedia();
         const resolve = stopResolveRef.current;
         stopResolveRef.current = null;
         resolve?.();
@@ -144,15 +135,13 @@ export function useSerialRawRecorder() {
       recorder.onerror = () => {
         saveCurrentSegment("error");
         cleanupMedia();
-        setIsRecording(false);
         const resolve = stopResolveRef.current;
         stopResolveRef.current = null;
         resolve?.();
       };
-      recorder.start(1000);
+      recorder.start();
       mediaRecorderRef.current = recorder;
       currentSegmentStartRef.current = Date.now();
-      setIsRecording(true);
     } catch (err) {
       console.error("[serialRawRecorder] start failed:", err);
       const resolve = stopResolveRef.current;
@@ -181,26 +170,28 @@ export function useSerialRawRecorder() {
     segmentsRef.current = [];
     currentChunksRef.current = [];
     metaRef.current = [];
-    setIsRecording(false);
     const resolve = stopResolveRef.current;
     stopResolveRef.current = null;
     resolve?.();
   }, [cleanupMedia]);
 
   useEffect(() => {
+    const generationRef = genRef;
     return () => {
-      genRef.current++;
+      generationRef.current++;
       cleanupMedia();
     };
   }, [cleanupMedia]);
 
-  return {
-    isRecording,
-    start,
-    stop,
-    getMergedBlob,
-    getSegmentsMeta,
-    getSegmentCount,
-    clear,
-  };
+  return useMemo(
+    () => ({
+      start,
+      stop,
+      getMergedBlob,
+      getSegmentsMeta,
+      getSegmentCount,
+      clear,
+    }),
+    [clear, getMergedBlob, getSegmentCount, getSegmentsMeta, start, stop]
+  );
 }

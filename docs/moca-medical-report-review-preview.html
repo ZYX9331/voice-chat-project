@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MoCA 报告复核界面预览</title>
+  <style>
+    :root {
+      --his-blue: #1769aa;
+      --his-blue-deep: #0b4d82;
+      --his-blue-soft: #eaf4ff;
+      --his-line: #b8c7d6;
+      --his-line-soft: #dce6ef;
+      --his-bg: #f3f6f9;
+      --his-panel: #ffffff;
+      --his-text: #1f2d3d;
+      --his-muted: #64748b;
+      --his-green: #0f8b6f;
+      --his-red: #b42318;
+      --his-amber: #b45309;
+      --his-table-head: #edf4fb;
+      --his-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background:
+        linear-gradient(180deg, #f9fbfd 0, var(--his-bg) 220px),
+        var(--his-bg);
+      color: var(--his-text);
+      font-family: "Microsoft YaHei", "SimSun", "PingFang SC", sans-serif;
+      font-size: 13px;
+    }
+
+    button,
+    input,
+    textarea {
+      font-family: inherit;
+    }
+
+    .app-shell {
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto auto auto 1fr auto;
+    }
+
+    .topbar {
+      height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      background: linear-gradient(180deg, #2078bd, var(--his-blue-deep));
+      color: #ffffff;
+      box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border: 1px solid rgba(255, 255, 255, 0.45);
+      border-radius: 3px;
+      background: rgba(255, 255, 255, 0.12);
+      font-size: 15px;
+    }
+
+    .topbar-meta {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 12px;
+      opacity: 0.95;
+    }
+
+    .toolbar {
+      min-height: 50px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      border-bottom: 1px solid var(--his-line);
+      background: #ffffff;
+    }
+
+    .toolbar-left,
+    .toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .his-button {
+      min-height: 30px;
+      padding: 0 12px;
+      border: 1px solid #9fb7cf;
+      border-radius: 3px;
+      background: linear-gradient(180deg, #ffffff, #eef4fa);
+      color: #123955;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: default;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+
+    .his-button.primary {
+      border-color: #0f5f9e;
+      background: linear-gradient(180deg, #2583c8, #14639f);
+      color: #ffffff;
+    }
+
+    .his-button.warning {
+      border-color: #d97706;
+      background: linear-gradient(180deg, #fff7ed, #fed7aa);
+      color: #92400e;
+    }
+
+    .his-button.ghost {
+      background: #ffffff;
+      color: var(--his-blue-deep);
+    }
+
+    .report-state {
+      display: inline-flex;
+      align-items: stretch;
+      overflow: hidden;
+      border: 1px solid #88aeca;
+      border-radius: 3px;
+      background: #ffffff;
+      box-shadow: var(--his-shadow);
+    }
+
+    .report-state-label {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-height: 30px;
+      padding: 0 12px;
+      border-right: 1px solid #88aeca;
+      background: #edf7ff;
+      color: #0b4d82;
+      font-weight: 800;
+    }
+
+    .report-state-label::before {
+      content: "";
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--his-amber);
+      box-shadow: 0 0 0 3px rgba(180, 83, 9, 0.12);
+    }
+
+    .report-state-action {
+      min-height: 30px;
+      padding: 0 12px;
+      border: 0;
+      background: linear-gradient(180deg, #ffffff, #f1f5f9);
+      color: #1e293b;
+      font-weight: 800;
+      cursor: default;
+    }
+
+    .tab-strip {
+      min-height: 34px;
+      display: flex;
+      align-items: end;
+      gap: 2px;
+      padding: 0 16px;
+      border-bottom: 1px solid var(--his-line);
+      background: #e9f0f7;
+    }
+
+    .tab-item {
+      min-width: 96px;
+      min-height: 29px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 16px;
+      border: 1px solid #b8c7d6;
+      border-bottom: 0;
+      border-radius: 4px 4px 0 0;
+      background: linear-gradient(180deg, #f9fbfd, #dfeaf3);
+      color: #35556f;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .tab-item.active {
+      min-height: 32px;
+      background: #ffffff;
+      color: #0b4d82;
+      box-shadow: inset 0 2px 0 var(--his-blue);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 260px minmax(0, 1fr);
+      gap: 12px;
+      padding: 12px 16px 16px;
+    }
+
+    .side-panel,
+    .main-panel,
+    .card {
+      border: 1px solid var(--his-line);
+      border-radius: 4px;
+      background: var(--his-panel);
+      box-shadow: var(--his-shadow);
+    }
+
+    .side-panel {
+      align-self: start;
+      overflow: hidden;
+    }
+
+    .panel-title {
+      min-height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 10px;
+      border-bottom: 1px solid var(--his-line);
+      background: linear-gradient(180deg, #f8fbff, #e8f1fa);
+      color: #123955;
+      font-weight: 800;
+    }
+
+    .patient-block {
+      padding: 10px;
+      display: grid;
+      gap: 8px;
+    }
+
+    .patient-name {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed var(--his-line-soft);
+    }
+
+    .patient-name strong {
+      font-size: 18px;
+      color: #0f3f68;
+    }
+
+    .patient-name span {
+      color: var(--his-muted);
+      font-size: 12px;
+    }
+
+    .kv-grid {
+      display: grid;
+      grid-template-columns: 70px 1fr;
+      gap: 6px 8px;
+      font-size: 12px;
+    }
+
+    .kv-grid dt {
+      color: var(--his-muted);
+      text-align: right;
+    }
+
+    .kv-grid dd {
+      margin: 0;
+      color: var(--his-text);
+      font-weight: 700;
+    }
+
+    .worklist {
+      border-top: 1px solid var(--his-line-soft);
+    }
+
+    .worklist-row {
+      display: grid;
+      grid-template-columns: 56px 1fr auto;
+      gap: 6px;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--his-line-soft);
+      font-size: 12px;
+    }
+
+    .worklist-row.active {
+      background: #eaf4ff;
+      color: #0b4d82;
+      font-weight: 800;
+    }
+
+    .main-panel {
+      overflow: hidden;
+    }
+
+    .patient-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      border-bottom: 1px solid var(--his-line);
+      background: #fbfdff;
+    }
+
+    .strip-cell {
+      min-height: 52px;
+      padding: 8px 10px;
+      border-right: 1px solid var(--his-line-soft);
+    }
+
+    .strip-cell:last-child {
+      border-right: 0;
+    }
+
+    .strip-label {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--his-muted);
+      font-size: 11px;
+    }
+
+    .strip-value {
+      font-size: 14px;
+      font-weight: 800;
+      color: #0f3f68;
+    }
+
+    .content-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) 340px;
+      gap: 12px;
+      padding: 12px;
+    }
+
+    .card {
+      overflow: hidden;
+    }
+
+    .card-body {
+      padding: 12px;
+    }
+
+    .score-summary {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    .score-box {
+      display: grid;
+      place-items: center;
+      border: 1px solid #9fc5df;
+      border-radius: 4px;
+      background: linear-gradient(180deg, #f5fbff, #e5f3ff);
+      color: #0b4d82;
+    }
+
+    .score-number {
+      font-size: 42px;
+      line-height: 1;
+      font-weight: 900;
+      letter-spacing: -1px;
+    }
+
+    .score-number small {
+      font-size: 16px;
+      color: var(--his-muted);
+    }
+
+    .score-caption {
+      margin-top: 6px;
+      color: #0f3f68;
+      font-size: 12px;
+      font-weight: 800;
+    }
+
+    .status-steps {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+
+    .status-step {
+      min-height: 64px;
+      padding: 9px;
+      border: 1px solid var(--his-line-soft);
+      border-radius: 4px;
+      background: #ffffff;
+    }
+
+    .status-step.done {
+      border-color: #9ed5c8;
+      background: #f0fdf9;
+    }
+
+    .status-step.current {
+      border-color: #f3b778;
+      background: #fff8ed;
+    }
+
+    .status-step strong {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+
+    .status-step span {
+      color: var(--his-muted);
+      font-size: 11px;
+    }
+
+    .report-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .report-table th,
+    .report-table td {
+      padding: 8px;
+      border: 1px solid var(--his-line-soft);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    .report-table th {
+      background: var(--his-table-head);
+      color: #123955;
+      font-weight: 800;
+    }
+
+    .report-table td.score {
+      width: 72px;
+      text-align: center;
+      font-weight: 900;
+      color: #0b4d82;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 20px;
+      padding: 0 7px;
+      border-radius: 2px;
+      border: 1px solid transparent;
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .tag.green {
+      border-color: #9ed5c8;
+      background: #ecfdf5;
+      color: var(--his-green);
+    }
+
+    .tag.amber {
+      border-color: #f6c783;
+      background: #fff7ed;
+      color: var(--his-amber);
+    }
+
+    .tag.blue {
+      border-color: #bfdbfe;
+      background: #eff6ff;
+      color: #1d4ed8;
+    }
+
+    .evidence-list {
+      display: grid;
+      gap: 8px;
+    }
+
+    .evidence-item {
+      padding: 9px;
+      border: 1px solid var(--his-line-soft);
+      border-radius: 4px;
+      background: #fbfdff;
+    }
+
+    .evidence-item strong {
+      display: block;
+      margin-bottom: 5px;
+      color: #123955;
+    }
+
+    .evidence-item p {
+      margin: 0;
+      color: var(--his-muted);
+      line-height: 1.6;
+    }
+
+    .signature-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+
+    .signature-box {
+      min-height: 72px;
+      padding: 9px;
+      border: 1px solid var(--his-line-soft);
+      border-radius: 4px;
+      background: #fbfdff;
+    }
+
+    .signature-box span {
+      display: block;
+      color: var(--his-muted);
+      font-size: 11px;
+    }
+
+    .signature-box strong {
+      display: block;
+      margin-top: 12px;
+      color: #0f3f68;
+      font-size: 14px;
+    }
+
+    .bottom-status {
+      min-height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 0 12px;
+      border-top: 1px solid #c8d4df;
+      background: #e8eef5;
+      color: #60758a;
+      font-size: 11px;
+      line-height: 1;
+    }
+
+    .bottom-status-group {
+      display: flex;
+      align-items: center;
+      min-width: 0;
+      white-space: nowrap;
+    }
+
+    .bottom-status-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0 10px;
+      border-right: 1px solid #b9c7d4;
+    }
+
+    .bottom-status-item:first-child {
+      padding-left: 0;
+    }
+
+    .bottom-status-item:last-child {
+      border-right: 0;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.12);
+    }
+
+    @media (max-width: 1100px) {
+      .layout,
+      .content-grid,
+      .score-summary {
+        grid-template-columns: 1fr;
+      }
+
+      .patient-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">认</div>
+        <div>认知筛查复核工作站</div>
+      </div>
+      <div class="topbar-meta">
+        <span>神经内科门诊</span>
+        <span>复核医生：王医生</span>
+        <span>2026-07-10 14:32</span>
+      </div>
+    </header>
+
+    <section class="toolbar">
+      <div class="toolbar-left">
+        <button class="his-button primary">保存复核</button>
+        <button class="his-button">打印报告</button>
+        <button class="his-button">导出证据包</button>
+        <button class="his-button ghost">返回列表</button>
+      </div>
+      <div class="toolbar-right">
+        <div class="report-state">
+          <div class="report-state-label">报告未锁定</div>
+          <button class="report-state-action">锁定并签发</button>
+        </div>
+      </div>
+    </section>
+
+    <nav class="tab-strip" aria-label="报告复核导航">
+      <div class="tab-item active">概览</div>
+      <div class="tab-item">逐项复核</div>
+      <div class="tab-item">报告</div>
+    </nav>
+
+    <main class="layout">
+      <aside class="side-panel">
+        <div class="panel-title">
+          <span>检查队列</span>
+          <span>12 例</span>
+        </div>
+        <div class="patient-block">
+          <div class="patient-name">
+            <strong>李某某</strong>
+            <span>女 72 岁</span>
+          </div>
+          <dl class="kv-grid">
+            <dt>门诊号</dt><dd>202607100083</dd>
+            <dt>申请科室</dt><dd>神经内科</dd>
+            <dt>检查项目</dt><dd>MoCA 8.3 普通话</dd>
+            <dt>当前位置</dt><dd>门诊三楼 诊室 5</dd>
+          </dl>
+        </div>
+        <div class="worklist">
+          <div class="worklist-row active"><span>14:10</span><span>李某某</span><span>待签发</span></div>
+          <div class="worklist-row"><span>13:48</span><span>周某</span><span>待复核</span></div>
+          <div class="worklist-row"><span>13:20</span><span>陈某某</span><span>已锁定</span></div>
+          <div class="worklist-row"><span>12:55</span><span>马某</span><span>待补录</span></div>
+        </div>
+      </aside>
+
+      <section class="main-panel">
+        <div class="patient-strip">
+          <div class="strip-cell">
+            <span class="strip-label">患者姓名</span>
+            <span class="strip-value">李某某</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">性别/年龄</span>
+            <span class="strip-value">女 / 72 岁</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">教育年限</span>
+            <span class="strip-value">9 年</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">施测地点</span>
+            <span class="strip-value">协和医院门诊</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">城市</span>
+            <span class="strip-value">北京</span>
+          </div>
+          <div class="strip-cell">
+            <span class="strip-label">报告状态</span>
+            <span class="strip-value">复核中</span>
+          </div>
+        </div>
+
+        <div class="content-grid">
+          <div class="left-stack">
+            <section class="card">
+              <div class="panel-title">
+                <span>报告摘要</span>
+                <span class="tag amber">待签发</span>
+              </div>
+              <div class="card-body score-summary">
+                <div class="score-box">
+                  <div>
+                    <div class="score-number">23<small>/30</small></div>
+                    <div class="score-caption">MoCA 总分，含教育修正</div>
+                  </div>
+                </div>
+                <div class="status-steps">
+                  <div class="status-step done">
+                    <strong>1. 采集完成</strong>
+                    <span>音频、原始作答已入库</span>
+                  </div>
+                  <div class="status-step done">
+                    <strong>2. 自动评分</strong>
+                    <span>规则评分 + LLM 判定</span>
+                  </div>
+                  <div class="status-step current">
+                    <strong>3. 医生复核</strong>
+                    <span>Stage 9-11 已人工核对</span>
+                  </div>
+                  <div class="status-step">
+                    <strong>4. 锁定签发</strong>
+                    <span>锁定后不可改分</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="card" style="margin-top: 12px;">
+              <div class="panel-title">
+                <span>分项评分</span>
+                <span>标准卷：MoCA 8.3 普通话</span>
+              </div>
+              <div class="card-body">
+                <table class="report-table">
+                  <thead>
+                    <tr>
+                      <th>项目</th>
+                      <th>原始记录</th>
+                      <th>系统判定</th>
+                      <th>医生复核</th>
+                      <th>得分</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>抽象思维</td>
+                      <td>锤子/螺丝刀：工具；火柴/台灯：照明相关</td>
+                      <td><span class="tag blue">LLM 判定</span></td>
+                      <td><span class="tag green">已确认</span></td>
+                      <td class="score">2/2</td>
+                    </tr>
+                    <tr>
+                      <td>延迟回忆</td>
+                      <td>自由回忆 2 项，类别提示 1 项，多选 1 项</td>
+                      <td><span class="tag amber">需人工核对</span></td>
+                      <td><span class="tag green">已覆盖</span></td>
+                      <td class="score">2/5</td>
+                    </tr>
+                    <tr>
+                      <td>定向力</td>
+                      <td>日期差 1 天，地点与城市正确</td>
+                      <td><span class="tag blue">规则评分</span></td>
+                      <td><span class="tag green">已确认</span></td>
+                      <td class="score">5/6</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="card" style="margin-top: 12px;">
+              <div class="panel-title">
+                <span>签发信息</span>
+                <span>院内报告样式</span>
+              </div>
+              <div class="card-body signature-grid">
+                <div class="signature-box">
+                  <span>施测人员</span>
+                  <strong>张护士</strong>
+                </div>
+                <div class="signature-box">
+                  <span>复核医生</span>
+                  <strong>王医生</strong>
+                </div>
+                <div class="signature-box">
+                  <span>签发状态</span>
+                  <strong>待锁定签发</strong>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <aside class="right-stack">
+            <section class="card">
+              <div class="panel-title">
+                <span>关键证据</span>
+                <span>原始可追溯</span>
+              </div>
+              <div class="card-body evidence-list">
+                <div class="evidence-item">
+                  <strong>Stage 9 抽象思维</strong>
+                  <p>保留每次作答、LLM 原始输出、判定理由和人工复核记录。</p>
+                </div>
+                <div class="evidence-item">
+                  <strong>Stage 10 回忆</strong>
+                  <p>自由回忆、类别提示、多选提示分段显示，便于复听和修正。</p>
+                </div>
+                <div class="evidence-item">
+                  <strong>Stage 11 定向</strong>
+                  <p>地点名称和城市来自登记信息，日期使用施测开始时冻结日期。</p>
+                </div>
+              </div>
+            </section>
+
+            <section class="card" style="margin-top: 12px;">
+              <div class="panel-title">
+                <span>锁定记录</span>
+                <span>审计</span>
+              </div>
+              <div class="card-body">
+                <dl class="kv-grid">
+                  <dt>当前状态</dt><dd>未锁定</dd>
+                  <dt>最近操作</dt><dd>人工覆盖 Stage 10 分数</dd>
+                  <dt>操作者</dt><dd>王医生</dd>
+                  <dt>时间</dt><dd>2026-07-10 14:28</dd>
+                </dl>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </section>
+    </main>
+
+    <footer class="bottom-status">
+      <div class="bottom-status-group">
+        <span class="bottom-status-item"><span class="status-dot"></span>系统正常</span>
+        <span class="bottom-status-item">MoCA 筛查平台 v2.1.0</span>
+        <span class="bottom-status-item">审核医生：zyx</span>
+        <span class="bottom-status-item">接口目标：HIS/EMR Referral API</span>
+        <span class="bottom-status-item">当前病例：李某某</span>
+        <span class="bottom-status-item">待核查 7 项</span>
+      </div>
+      <div class="bottom-status-group">
+        <span class="bottom-status-item"><span class="status-dot"></span>系统正常</span>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

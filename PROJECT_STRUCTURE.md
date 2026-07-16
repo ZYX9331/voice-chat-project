@@ -188,7 +188,7 @@ voice-chat-project/
 
 ## Compatibility Notes
 
-- `backend/main.py` remains the `uvicorn main:app` entrypoint and now re-exports `app.main`.
+- `backend/main.py` is a compatibility re-export; the formal backend entrypoint is `uvicorn app.main:app`.
 - `backend/debug_tts_bidirection.py`, `backend/debug_tts_v1_http.py`, and `backend/smoke_test.ps1` remain as compatibility wrappers that delegate into `backend/scripts`.
 - Frontend imports now use path aliases:
   - `@app/*`

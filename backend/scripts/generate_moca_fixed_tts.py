@@ -17,6 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
 def load_powershell_env(env_path: Path) -> None:
     if not env_path.exists():
         return
+    loaded_from_file: set[str] = set()
     for raw_line in env_path.read_text(encoding="utf-8").splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or not line.startswith("$env:"):
@@ -29,8 +30,13 @@ def load_powershell_env(env_path: Path) -> None:
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
             value = value[1:-1]
-        if key and key not in os.environ:
+        if key and (
+            key.startswith("TTS_")
+            or key not in os.environ
+            or key in loaded_from_file
+        ):
             os.environ[key] = value
+            loaded_from_file.add(key)
 
 
 load_powershell_env(ENV_PATH)

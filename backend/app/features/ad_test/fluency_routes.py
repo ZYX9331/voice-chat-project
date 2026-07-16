@@ -2,7 +2,7 @@
 Stage 8 — 词语流畅性 (Verbal Fluency)
 
 SSE-backed vegetable recognition pipeline:
-  ASR segments → batch buffer (6) → LLM → vegetable count
+  stable ASR deltas → local vocabulary → unknown-term LLM fallback → vegetable count
   sidebar: 60s countdown, reminder audio, stop_llm signal
 """
 import asyncio
@@ -18,7 +18,8 @@ from app.features.ad_test.fluency_service import (
     create_fluency_session,
     persist_result_snapshot,
     process_batch,
-    record_segment,
+    process_local_segment,
+    LLM_UNKNOWN_BATCH_SIZE,
     VEG_TARGET,
 )
 
@@ -32,7 +33,18 @@ async def _require_user(token: str):
     user = get_user_from_token(token)
     if not user:
         raise HTTPException(status_code=401)
+    if (user.get("role") or "").lower() not in {"user", "clinician", "admin"}:
+        raise HTTPException(status_code=403, detail="ad test access required")
     return user
+
+
+@router.post("/init")
+async def initialize_fluency(token: str = Query(...)):
+    """Start a fresh Stage 8 runtime for the current assessment attempt."""
+    user = await _require_user(token)
+    sid = user.get("id", "anonymous")
+    fluency_sessions[sid] = create_fluency_session()
+    return {"ok": True}
 
 
 @router.post("/segment")
@@ -41,16 +53,19 @@ async def receive_segment(token: str = Query(...), payload: dict = None):
     user = await _require_user(token)
     sid = user.get("id", "anonymous")
     session = fluency_sessions.setdefault(sid, create_fluency_session())
+    if session["finalize_requested"]:
+        return {"ok": True, "finalizing": True}
 
     text = (payload or {}).get("text", "").strip()
     if not text:
         return {"ok": True}
 
-    record_segment(session, text)
-    session["batch_buffer"].append(text)
+    local_result = process_local_segment(session, text)
+    if local_result["word_results"]:
+        await _apply_result_and_emit(sid, session, local_result)
 
-    if len(session["batch_buffer"]) >= 6:
-        await _trigger_llm_batch(sid, session)
+    if len(session["batch_buffer"]) >= LLM_UNKNOWN_BATCH_SIZE:
+        _schedule_llm_batch(sid, session)
 
     return {"ok": True}
 
@@ -64,17 +79,13 @@ async def flush_segments(token: str = Query(...)):
     if not session:
         return {"ok": True}
 
-    if session["batch_buffer"]:
-        await _trigger_llm_batch(sid, session, is_flush=True)
+    if session["finalized"]:
+        return {"ok": True, "finalizing": False}
 
-    # Final scoring
-    veg_total = len(session["valid_vegetables"])
-    score = 1 if veg_total >= VEG_TARGET else 0
-    session["score"] = score
-    persist_result_snapshot(sid, session)
-
-    await _emit(sid, {"type": "task_complete", "veg_count": veg_total, "score": score})
-    return {"ok": True, "veg_count": veg_total, "score": score}
+    session["finalize_requested"] = True
+    persist_result_snapshot(sid, session, grading_status="pending")
+    _schedule_finalization(sid, session)
+    return {"ok": True, "finalizing": True}
 
 
 @router.get("/stream")
@@ -98,29 +109,67 @@ async def fluency_sse(token: str = Query(...)):
     return EventSourceResponse(events())
 
 
-async def _trigger_llm_batch(sid: str, session: FluencySession, is_flush: bool = False):
+async def _trigger_llm_batch(sid: str, session: FluencySession):
     """Process batch_buffer through LLM."""
-    if session["reached_11"]:
+    async with session["llm_lock"]:
+        batch = list(session["batch_buffer"])
         session["batch_buffer"] = []
+        if not batch:
+            return
+
+        result = await process_batch(
+            already_valid=session["valid_vegetables"],
+            batch=batch,
+            tail_is_nonveg=session["tail_is_nonveg"],
+        )
+        if not result:
+            return
+
+        await _apply_result_and_emit(sid, session, result)
+
+
+def _schedule_llm_batch(sid: str, session: FluencySession) -> None:
+    """Keep LLM latency off the realtime ASR request path."""
+    task = asyncio.create_task(_trigger_llm_batch(sid, session))
+    session["llm_tasks"].add(task)
+    task.add_done_callback(session["llm_tasks"].discard)
+
+
+async def _wait_for_llm_batches(session: FluencySession) -> None:
+    while session["llm_tasks"]:
+        await asyncio.gather(*list(session["llm_tasks"]), return_exceptions=True)
+
+
+def _schedule_finalization(sid: str, session: FluencySession) -> None:
+    task = session["finalization_task"]
+    if task and not task.done():
         return
+    task = asyncio.create_task(_finalize_after_llm(sid, session))
+    session["finalization_task"] = task
 
-    batch = list(session["batch_buffer"])
-    session["batch_buffer"] = []
 
-    result = await process_batch(
-        already_valid=session["valid_vegetables"],
-        batch=batch,
-        tail_is_nonveg=session["tail_is_nonveg"],
-    )
-    if not result:
-        return
+async def _finalize_after_llm(sid: str, session: FluencySession) -> None:
+    if session["batch_buffer"]:
+        _schedule_llm_batch(sid, session)
+    await _wait_for_llm_batches(session)
 
+    veg_total = len(session["valid_vegetables"])
+    score = 1 if veg_total >= VEG_TARGET else 0
+    session["score"] = score
+    session["finalized"] = True
+    persist_result_snapshot(sid, session)
+    await _emit(sid, {"type": "task_complete", "veg_count": veg_total, "score": score})
+
+
+async def _apply_result_and_emit(sid: str, session: FluencySession, result: dict):
     apply_batch_result(session, result)
 
     # Check consecutive non-veg → reminder
     for w in result.get("word_results", []):
         if w.get("is_vegetable"):
             session["consecutive_nonveg"] = 0
+        elif w.get("source") == "unresolved":
+            continue
         else:
             session["consecutive_nonveg"] += 1
             if session["consecutive_nonveg"] >= 2 and not session["reminder_given"]:
@@ -129,7 +178,7 @@ async def _trigger_llm_batch(sid: str, session: FluencySession, is_flush: bool =
                 await _emit(sid, {"type": "play_audio", "file": "08-verbal-fluency-reminder.mp3"})
 
     # Check if reached target
-    if len(session["valid_vegetables"]) >= VEG_TARGET:
+    if len(session["valid_vegetables"]) >= VEG_TARGET and not session["reached_11"]:
         session["reached_11"] = True
         await _emit(sid, {"type": "stop_llm"})
 

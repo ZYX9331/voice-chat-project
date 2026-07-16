@@ -18,6 +18,7 @@ import {
   MOCA_SIMPLE_RECORD_STAGE_CONFIG,
   MOCA_STAGE_META,
 } from "@features/ad-test/components/moca/mocaStageConfig";
+import type { LlmDialogueEntryInput } from "@features/ad-test/types/llmDialogue";
 
 function getStageTitle(stage: number) {
   return MOCA_STAGE_META.find((m) => m.stage === stage)?.title ?? `第 ${stage} 题`;
@@ -35,19 +36,18 @@ type AdTestContainerProps = {
   onAutoPlayHandled: () => void;
   onAudioReady: AdTestAudioReadyHandler;
   onStageComplete: () => void;
-  onPrevStage?: () => void;
   onRecordingStateChange?: (state: {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
   disabled?: boolean;
-  devPreviewMode?: boolean;
   serialSevensDirective?: {
     token: number;
     action: "replay_guidance" | "continue_listening" | "complete" | "give_up";
     heardNumbers: number[];
     transcript: string;
   } | null;
+  onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
 };
 
 export default function AdTestContainer({
@@ -58,11 +58,10 @@ export default function AdTestContainer({
   onAutoPlayHandled,
   onAudioReady,
   onStageComplete,
-  onPrevStage,
   onRecordingStateChange,
   disabled = false,
-  devPreviewMode = false,
   serialSevensDirective,
+  onLlmDialogueEntry,
 }: AdTestContainerProps) {
   if (!isActive) {
     return (
@@ -81,7 +80,6 @@ export default function AdTestContainer({
         autoPlayAudioUrl={autoPlayAudioUrl}
         onAutoPlayHandled={onAutoPlayHandled}
         onStageComplete={onStageComplete}
-        onPrevStage={onPrevStage}
         disabled={disabled}
       />
     );
@@ -131,6 +129,7 @@ export default function AdTestContainer({
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
           disabled={disabled}
+          onLlmDialogueEntry={onLlmDialogueEntry}
         />
       );
     }
@@ -144,6 +143,7 @@ export default function AdTestContainer({
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
           disabled={disabled}
+          onLlmDialogueEntry={onLlmDialogueEntry}
         />
       );
     }
@@ -157,6 +157,7 @@ export default function AdTestContainer({
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
           disabled={disabled}
+          onLlmDialogueEntry={onLlmDialogueEntry}
         />
       );
     }
@@ -190,7 +191,6 @@ export default function AdTestContainer({
         onAudioReady={onAudioReady}
         onRecordingStateChange={onRecordingStateChange}
         disabled={disabled}
-        devPreviewMode={devPreviewMode}
         serialSevensDirective={serialSevensDirective}
       />
     );
@@ -210,6 +210,7 @@ export default function AdTestContainer({
           onAudioReady={onAudioReady}
           onRecordingStateChange={onRecordingStateChange}
           disabled={disabled}
+          onLlmDialogueEntry={onLlmDialogueEntry}
         />
       );
     }

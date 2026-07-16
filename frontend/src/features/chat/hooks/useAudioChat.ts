@@ -11,7 +11,7 @@ function getFriendlyAudioErrorMessage(message?: string) {
   const raw = (message || "").trim();
   if (!raw) return "未知错误";
   if (
-    raw.includes("AUC recognize failed: code=20000003") ||
+    raw.includes("SAUC error: code=20000003") ||
     raw.includes("no valid speech in audio")
   ) {
     return "没有听到清晰语音，请点击重试，并在开始后直接说出答案。";
@@ -34,12 +34,14 @@ type UseAudioChatParams = {
   setThinkingSeconds: (value: number) => void;
   setLastLatencySeconds: (value: number | null) => void;
   setAutoPlayAudioUrl: (value: string) => void;
+  canUseAudioChat: boolean;
   llmTtsEnabled?: boolean;
   promptMode: "screening" | "companion";
   systemPromptOverride: string;
   stage?: number;
   interactionMode?: string;
   transcriptText?: string | null;
+  transcriptSource?: "sauc_realtime" | null;
   segmentMeta?: Array<{
     segmentIndex: number;
     segmentStartAt: number;
@@ -68,12 +70,14 @@ export function useAudioChat({
   setThinkingSeconds,
   setLastLatencySeconds,
   setAutoPlayAudioUrl,
+  canUseAudioChat,
   llmTtsEnabled = true,
   promptMode,
   systemPromptOverride,
   stage,
   interactionMode,
   transcriptText,
+  transcriptSource,
   segmentMeta,
   onStreamDone,
   onStreamError,
@@ -81,7 +85,7 @@ export function useAudioChat({
   setCurrentSessionUnansweredCount,
 }: UseAudioChatParams) {
   useEffect(() => {
-    if (!audioBlob) return;
+    if (!audioBlob || !canUseAudioChat) return;
 
     resetTtsPlayback();
     const audioUrl = URL.createObjectURL(audioBlob);
@@ -132,8 +136,13 @@ export function useAudioChat({
         if (interactionMode) {
           form.append("interactionMode", interactionMode);
         }
-        if (transcriptText) {
+        if (transcriptSource) {
+          form.append("transcriptText", transcriptText || "");
+        } else if (transcriptText) {
           form.append("transcriptText", transcriptText);
+        }
+        if (transcriptSource) {
+          form.append("transcriptSource", transcriptSource);
         }
         if (segmentMeta) {
           form.append("segmentMeta", JSON.stringify(segmentMeta));
@@ -229,6 +238,7 @@ export function useAudioChat({
                 cacheKey: assistantMsgId,
                 messageId: assistantMsgId,
               });
+              if (cancelled) return;
               if (audioUrl) {
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -277,7 +287,7 @@ export function useAudioChat({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioBlob]);
+  }, [audioBlob, canUseAudioChat]);
 }
 
 

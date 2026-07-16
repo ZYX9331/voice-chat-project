@@ -27,6 +27,8 @@ class LoginRequest(BaseModel):
 class RegisterRequest(BaseModel):
     username: str
     password: str
+    role: str | None = None
+    organization: str | None = None
 
 
 class CompanionProactiveRequest(BaseModel):

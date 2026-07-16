@@ -13,6 +13,7 @@ from app.core.config import (
     TTS_APP_ID,
     TTS_ACCESS_TOKEN,
     TTS_V3_ACCESS_KEY,
+    TTS_V3_API_KEY,
     TTS_V1_ACCESS_TOKEN,
     TTS_V1_RESOURCE_ID,
     TTS_ENCODING,
@@ -48,7 +49,7 @@ def has_tts_env() -> bool:
 
 def has_tts_v3_env() -> bool:
     return bool(
-        TTS_APP_ID
+        _has_v3_credentials()
         and _resolve_v3_access_key()
         and TTS_VOICE_TYPE
         and _resolve_ws_connect_resource_id()
@@ -62,9 +63,9 @@ def has_tts_v1_env() -> bool:
 
 def has_tts_sse_env() -> bool:
     return bool(
-        TTS_APP_ID
+        _has_v3_credentials()
         and _resolve_v3_access_key()
-        and TTS_RESOURCE_ID
+        and _resolve_ws_connect_resource_id()
         and TTS_VOICE_TYPE
         and TTS_SSE_URL
     )
@@ -100,10 +101,14 @@ def require_tts_v1_env():
 
 def require_tts_v3_env():
     missing = []
-    if not TTS_APP_ID:
+    if TTS_WS_AUTH_MODE == "x_api" and not TTS_APP_ID:
         missing.append("TTS_APP_ID")
     if not _resolve_v3_access_key():
-        missing.append("TTS_V3_ACCESS_KEY/TTS_ACCESS_TOKEN")
+        missing.append(
+            "TTS_V3_API_KEY"
+            if TTS_WS_AUTH_MODE == "api_key"
+            else "TTS_V3_ACCESS_KEY/TTS_ACCESS_TOKEN"
+        )
     if not TTS_VOICE_TYPE:
         missing.append("TTS_VOICE_TYPE")
     if not _resolve_ws_connect_resource_id():
@@ -116,11 +121,15 @@ def require_tts_v3_env():
 
 def require_tts_sse_env():
     missing = []
-    if not TTS_APP_ID:
+    if TTS_WS_AUTH_MODE == "x_api" and not TTS_APP_ID:
         missing.append("TTS_APP_ID")
     if not _resolve_v3_access_key():
-        missing.append("TTS_V3_ACCESS_KEY/TTS_ACCESS_TOKEN")
-    if not TTS_RESOURCE_ID:
+        missing.append(
+            "TTS_V3_API_KEY"
+            if TTS_WS_AUTH_MODE == "api_key"
+            else "TTS_V3_ACCESS_KEY/TTS_ACCESS_TOKEN"
+        )
+    if not _resolve_ws_connect_resource_id():
         missing.append("TTS_RESOURCE_ID")
     if not TTS_VOICE_TYPE:
         missing.append("TTS_VOICE_TYPE")
@@ -146,7 +155,32 @@ def _resolve_resource_id(value: str) -> str:
 
 
 def _resolve_v3_access_key() -> str:
+    if TTS_WS_AUTH_MODE == "api_key":
+        return TTS_V3_API_KEY
     return (TTS_V3_ACCESS_KEY or TTS_ACCESS_TOKEN).strip()
+
+
+def _has_v3_credentials() -> bool:
+    if TTS_WS_AUTH_MODE == "api_key":
+        return bool(TTS_V3_API_KEY)
+    return bool(TTS_APP_ID and _resolve_v3_access_key())
+
+
+def _build_v3_headers(resource_id: str, request_id: str | None = None) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        "X-Api-Resource-Id": resource_id,
+    }
+    if request_id:
+        headers["X-Api-Request-Id"] = request_id
+    if TTS_WS_AUTH_MODE == "api_key":
+        headers["X-Api-Key"] = _resolve_v3_access_key()
+    elif TTS_WS_AUTH_MODE == "x_api":
+        headers["X-Api-App-Key"] = TTS_APP_ID
+        headers["X-Api-Access-Key"] = _resolve_v3_access_key()
+    else:
+        raise RuntimeError(f"unsupported V3 TTS auth mode: {TTS_WS_AUTH_MODE}")
+    return headers
 
 
 def _resolve_v1_access_token() -> str:
@@ -172,22 +206,14 @@ def _resolve_ws_connect_resource_id() -> str:
 
 
 def _resolve_model_resource_id() -> str:
-    return _resolve_resource_id(TTS_MODEL_RESOURCE_ID or TTS_RESOURCE_ID)
-
-
-def _mask_secret(value: str) -> str:
-    if not value:
-        return ""
-    if len(value) <= 8:
-        return value[:2] + "***"
-    return f"{value[:4]}...{value[-4:]}"
+    return TTS_MODEL_RESOURCE_ID.strip()
 
 
 def _v3_log_context(config: TtsV3Config) -> str:
     return (
         f"ws_url={config.ws_url} "
-        f"app_id={config.app_id} "
-        f"access_key={_mask_secret(config.access_token)} "
+        f"app_id_configured={bool(config.app_id)} "
+        f"access_key_configured={bool(config.access_token)} "
         f"auth_mode={config.auth_mode} "
         f"ws_connect_resource_id={config.ws_connect_resource_id} "
         f"model_resource_id={config.model_resource_id} "
@@ -264,22 +290,18 @@ def pop_tts_segment(buffer: str, force_soft: bool) -> tuple[str | None, str]:
 async def synthesize_tts_segment(text: str, output_path):
     require_tts_v3_env()
     reqid = uuid.uuid4().hex
-    resource_id = _resolve_resource_id(TTS_RESOURCE_ID)
-    headers = {
-        "Content-Type": "application/json",
-        "X-Api-App-Id": TTS_APP_ID,
-        "X-Api-Access-Key": _resolve_v3_access_key(),
-        "X-Api-Resource-Id": resource_id,
-        "X-Api-Request-Id": reqid,
-    }
+    resource_id = _resolve_ws_connect_resource_id()
+    headers = _build_v3_headers(resource_id, reqid)
 
     body = {
         "user": {"uid": TTS_UID},
         "req_params": {
             "text": text,
-            "text_type": "plain",
-            "voice_type": TTS_VOICE_TYPE,
-            "encoding": TTS_ENCODING,
+            "speaker": TTS_VOICE_TYPE,
+            "audio_params": {
+                "format": TTS_ENCODING,
+                "sample_rate": TTS_SAMPLE_RATE,
+            },
         },
     }
 
@@ -416,12 +438,7 @@ async def stream_tts_v3_sse(text: str, session_id: str | None = None):
         return
 
     url = TTS_SSE_URL or TTS_UNI_URL
-    headers = {
-        "Content-Type": "application/json",
-        "X-Api-App-Id": TTS_APP_ID,
-        "X-Api-Access-Key": _resolve_v3_access_key(),
-        "X-Api-Resource-Id": TTS_RESOURCE_ID,
-    }
+    headers = _build_v3_headers(_resolve_ws_connect_resource_id(), uuid.uuid4().hex)
     body = {
         "user": {"uid": session_id or TTS_UID},
         "namespace": "BidirectionalTTS",
@@ -437,7 +454,7 @@ async def stream_tts_v3_sse(text: str, session_id: str | None = None):
 
     print(
         "TTS SSE start "
-        f"url={url} resource_id={TTS_RESOURCE_ID} speaker={TTS_VOICE_TYPE} "
+        f"url={url} resource_id={_resolve_ws_connect_resource_id()} speaker={TTS_VOICE_TYPE} "
         f"sample_rate={TTS_SAMPLE_RATE} text_len={len(cleaned)}"
     )
 
@@ -617,7 +634,7 @@ def _build_v3_config() -> TtsV3Config:
     if encoding.lower() == "wav":
         print("TTS v3 warning: wav not recommended for streaming, fallback to mp3")
         encoding = "mp3"
-    return TtsV3Config(
+    config = TtsV3Config(
         ws_url=TTS_WS_URL,
         app_id=TTS_APP_ID,
         access_token=_resolve_v3_access_key(),
@@ -633,6 +650,15 @@ def _build_v3_config() -> TtsV3Config:
         connect_timeout_sec=TTS_WS_CONNECT_TIMEOUT_SEC,
         read_timeout_sec=TTS_WS_READ_TIMEOUT_SEC,
     )
+    if config.voice_type.startswith("S_") and config.model_resource_id not in {
+        "seed-tts-2.0-standard",
+        "seed-tts-2.0-expressive",
+    }:
+        raise RuntimeError(
+            "克隆音色需要 TTS_MODEL_RESOURCE_ID=seed-tts-2.0-standard 或 "
+            "seed-tts-2.0-expressive"
+        )
+    return config
 
 
 def _audio_ext_for_encoding(encoding: str) -> str:
@@ -744,6 +770,8 @@ async def synthesize_tts_full_text_cached(
     try:
         audio_url = await synthesize_tts_v3_full_text(text, session_id)
     except Exception as e:
+        if _resolve_ws_connect_resource_id().startswith("seed-"):
+            raise RuntimeError("Seed TTS 音频生成失败，未回退到 V1 以保持音色一致") from e
         print(f"TTS v3 failed, fallback to v1: {e}")
         audio_url = await synthesize_tts_v1_full_text(text, session_id)
 

@@ -28,6 +28,7 @@ def ensure_ad_test_store_file():
                     "sessions": {},
                     "activeSessionByUserId": {},
                     "sessionIdsByPatientId": {},
+                    "operatorStartPrefills": {},
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -55,6 +56,7 @@ def load_ad_test_store() -> dict:
         "sessions": {},
         "activeSessionByUserId": {},
         "sessionIdsByPatientId": {},
+        "operatorStartPrefills": {},
     }
     try:
         data = json.loads(AD_TEST_STORE_FILE.read_text(encoding="utf-8"))

@@ -40,6 +40,7 @@ import {
 } from "@features/companion/utils/companionState";
 import type { AuthUser } from "@features/auth/api/authApi";
 import RecordingPopover from "@shared/audio/RecordingPopover";
+import { useBackendCapabilities } from "@shared/runtime/backendCapabilitiesContext";
 
 type CompanionPageProps = {
   currentUser: AuthUser | null;
@@ -68,6 +69,10 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
   const navigate = useNavigate();
   const { coarsePointer, isFullscreen, isFullscreenSupported, toggleFullscreen } =
     useCompatibility();
+  const capabilities = useBackendCapabilities();
+  const canUseTextChat = !capabilities.isLoading && capabilities.hasChatModel;
+  const canUseAudioChat = canUseTextChat && capabilities.hasSaucEnv;
+  const canUseTts = capabilities.hasTtsEnv;
   const [, setBackendStatus] = useState<string>("Backend: idle");
   const [isUploading, setIsUploading] = useState(false);
   const [isHydratingSession, setIsHydratingSession] = useState(false);
@@ -91,6 +96,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     if (isDesktopViewportLocked()) return false;
     return window.innerWidth <= HISTORY_AUTO_COLLAPSE_WIDTH;
   });
+  const [historySearchFocusToken, setHistorySearchFocusToken] = useState(0);
   const [screeningPrompt, setScreeningPrompt] = useState(() => {
     return localStorage.getItem(PROMPT_SCREENING_KEY) || DEFAULT_SCREENING_PROMPT;
   });
@@ -120,6 +126,8 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
 
   const {
     sessions,
+    filteredSessions,
+    historyQuery,
     sessionsLoading,
     currentSessionId,
     currentSessionTitle,
@@ -136,6 +144,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setCurrentSessionInitiativeMuted,
     setCurrentSessionUnansweredCount,
     setMessages,
+    setHistoryQuery,
     refreshSessions,
     openSession,
     bootstrap,
@@ -175,7 +184,8 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setLastLatencySeconds,
     isUploading,
     isHydratingSession,
-    llmTtsEnabled,
+    canUseChat: canUseTextChat,
+    llmTtsEnabled: llmTtsEnabled && canUseTts,
     promptMode: normalizePromptMode(currentSessionPromptMode, defaultPromptMode),
     systemPromptOverride:
       normalizePromptMode(currentSessionPromptMode, defaultPromptMode) === "companion"
@@ -201,7 +211,8 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
     setThinkingSeconds,
     setLastLatencySeconds,
     setAutoPlayAudioUrl,
-    llmTtsEnabled,
+    canUseAudioChat,
+    llmTtsEnabled: llmTtsEnabled && canUseTts,
     promptMode: normalizePromptMode(currentSessionPromptMode, defaultPromptMode),
     systemPromptOverride:
       normalizePromptMode(currentSessionPromptMode, defaultPromptMode) === "companion"
@@ -322,6 +333,11 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
       return next;
     });
   }, [resetTtsPlayback, setAutoPlayAudioUrl]);
+
+  const handleOpenHistory = useCallback(() => {
+    setHistoryCollapsed(false);
+    setHistorySearchFocusToken((value) => value + 1);
+  }, []);
 
   const handleExportResearchMaterials = useCallback(async () => {
     if (isExportingResearchMaterials) return;
@@ -556,7 +572,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
   });
 
   async function handleRecordClick() {
-    if (isUploading || isHydratingSession) return;
+    if (isUploading || isHydratingSession || !canUseAudioChat) return;
 
     if (status === "recording") {
       stop();
@@ -568,7 +584,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
   }
 
   const canSendText =
-    !isUploading && !isHydratingSession && textInput.trim().length > 0;
+    canUseTextChat && !isUploading && !isHydratingSession && textInput.trim().length > 0;
   const showRecordingPopover =
     status === "requesting_permission" || status === "recording";
   const companionStartGreeting = useMemo(() => getCompanionStartGreeting(), []);
@@ -590,14 +606,32 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
       />
 
       <Sidebar
-        sessions={sessions}
+        sessions={filteredSessions}
+        totalSessions={sessions.length}
         sessionsLoading={sessionsLoading}
+        historyQuery={historyQuery}
         currentSessionId={currentSessionId}
         isUploading={isUploading}
         collapsed={historyCollapsed}
+        historyFocusToken={historySearchFocusToken}
+        voiceActive={status === "recording"}
+        voiceDisabled={
+          isUploading || isHydratingSession || status === "requesting_permission"
+        }
+        initiativeEnabled={initiativeEnabled}
+        initiativeDisabled={!showInitiativeControls}
+        settingsActive={settingsOpen}
         onToggleCollapse={() => setHistoryCollapsed((value) => !value)}
         onOpenSettings={() => setSettingsOpen(true)}
         onNewChat={handleNewChat}
+        onOpenHistory={handleOpenHistory}
+        onHistoryQueryChange={setHistoryQuery}
+        onVoiceAction={() => {
+          void handleRecordClick();
+        }}
+        onToggleInitiative={() => {
+          void toggleInitiative();
+        }}
         onOpenSession={openSession}
         onDeleteSession={handleDeleteSession}
         formatTimeLabel={formatTimeLabel}
@@ -634,7 +668,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
           onExportSessionPackage={currentSessionId ? handleExportSessionPackage : undefined}
           onImportSessionPackage={handleImportPackageClick}
           sessionPackageBusy={sessionPackageBusy}
-          llmTtsEnabled={llmTtsEnabled}
+          llmTtsEnabled={llmTtsEnabled && canUseTts}
           onToggleLlmTts={toggleLlmTts}
           showFullscreenToggle={coarsePointer && isFullscreenSupported}
           isFullscreen={isFullscreen}
@@ -687,6 +721,7 @@ export default function CompanionPage({ currentUser, onLogout }: CompanionPagePr
             canSendText={canSendText}
             onRecordClick={handleRecordClick}
             onNewChat={handleNewChat}
+            voiceEnabled={canUseAudioChat}
           />
         </footer>
       </main>

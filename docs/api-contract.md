@@ -10,7 +10,7 @@
 Authorization: Bearer <token>
 ```
 
-管理员接口要求当前用户 `role=admin`。
+管理员接口要求当前用户 `role=admin`。筛查执行接口允许 `user`、`clinician`、`admin`：普通 `user` 仅能执行本人自测，不能访问管理员接口或其他受试者数据。
 
 ## Companion Sessions
 
@@ -87,7 +87,7 @@ AD 筛查数据写入独立数据库文件 `backend/data/ad_test_store.json`，�
 
 ### POST `/api/v1/ad-test/session/start`
 
-开始一次 AD 语音筛查。`userId` 是筛查界面输入的受试者 ID。
+开始一次 AD 语音筛查。`clinician` 与 `admin` 可提交受试者 ID；普通 `user` 提交的 `userId` 会被服务端忽略并强制替换为认证账号的唯一 ID。
 
 Request:
 
@@ -100,10 +100,16 @@ Request:
   "nativeLanguage": "普通话",
   "hearingVisionNote": "戴眼镜",
   "testEnvironment": "安静诊室",
+  "orientationLocationName": "记忆门诊",
+  "orientationLocationCity": "海南三亚",
   "consentRecording": true,
   "notes": "睡眠正常，无家属提示"
 }
 ```
+
+### GET `/api/v1/ad-test/operator-start-prefill`
+
+返回当前认证账号的测试环境、定向题地点名称与所在城市预填写值。值按账号保存，不写入患者 `latestMetadata`；首次使用时，专业筛查账号默认为“安静诊室 / 记忆门诊 / 海南三亚”，普通用户自测默认为“线上自测 / 个人居所 / 海南三亚”。
 
 Response:
 
@@ -138,7 +144,7 @@ Response:
 
 ### GET `/api/v1/ad-test/stage3/snapshot`
 
-???? Stage3 ??????????????Stage3 ?????/???????
+返回当前筛查会话的 Stage 3 注意与工作记忆题目快照及作答状态。
 
 Response:
 
@@ -161,7 +167,7 @@ Response:
 
 ### POST `/api/v1/ad-test/click`
 
-?? Stage3 ??/???????????
+保存 Stage 3 点击题作答。
 
 Request examples:
 
@@ -197,7 +203,7 @@ Response:
 
 ### POST `/api/v1/ad-test/stage/complete`
 
-?????????Stage3 ?????????????
+标记指定筛查阶段完成，并保存阶段状态。
 
 Request:
 
@@ -219,7 +225,7 @@ Response:
 
 ### POST `/api/v1/ad-test/result`
 
-??????????Stage3 ????????????????????????????????????
+保存指定阶段的结构化评分结果；Stage 3 会同步保存注意与工作记忆作答。
 
 ### POST `/api/v1/ad-test/audio`
 

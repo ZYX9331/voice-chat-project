@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from typing import Literal, TypedDict
 
+from app.core.config import ASSESSMENT_BANKS_DIR
 from app.features.ad_test.service import (
     get_active_ad_test_session,
     merge_ad_test_runtime_fields,
@@ -19,71 +21,58 @@ from app.features.ad_test.service import (
 Phase = Literal["free_recall", "cued_recall", "done"]
 Step = Literal["category", "multiple_choice"]
 
-FREE_RECALL_TIMEOUT_SECONDS = 8
 CUED_TIMEOUT_SECONDS = 15
 FREE_RECALL_LABEL = "自由回忆"
 MIS_INTRO_LABEL = "线索提示"
 
-ENDING_PHRASES = [
-    "没了",
-    "就这些",
-    "没有了",
-    "就这些了",
-    "想不起来了",
-    "记不住了",
-    "不记得了",
-    "忘了",
-    "就这几个",
-]
-
 WORD_CONFIG = [
     {
         "target": "腿",
-        "key": "leg",
+        "cue_key": "p1",
         "aliases": ["腿"],
         "category_file": "10-mis-leg-category.mp3",
         "mc_file": "10-mis-leg-mc.mp3",
         "mc_alt_file": "10-mis-leg-mc-alt.mp3",
-        "category_hint": "身体部位",
+        "category_hint": "身体的一部分",
         "mc_options": ["手掌", "腿", "面孔"],
-        "mc_alt_options": ["胳膊", "腿", "鼻子"],
+        "mc_alt_options": ["肩膀", "腿", "鼻子"],
     },
     {
         "target": "棉布",
-        "key": "cotton",
+        "cue_key": "p2",
         "aliases": ["棉布", "布"],
         "category_file": "10-mis-cotton-category.mp3",
         "mc_file": "10-mis-cotton-mc.mp3",
         "mc_alt_file": "10-mis-cotton-mc-alt.mp3",
-        "category_hint": "布料",
+        "category_hint": "一种纺织品",
         "mc_options": ["丝绸", "棉布", "尼龙"],
         "mc_alt_options": ["天鹅绒", "棉布", "牛仔布"],
     },
     {
         "target": "学校",
-        "key": "school",
+        "cue_key": "p3",
         "aliases": ["学校"],
         "category_file": "10-mis-school-category.mp3",
         "mc_file": "10-mis-school-mc.mp3",
         "mc_alt_file": "10-mis-school-mc-alt.mp3",
-        "category_hint": "建筑场所",
+        "category_hint": "一种建筑",
         "mc_options": ["学校", "医院", "图书馆"],
         "mc_alt_options": ["教堂", "学校", "商店"],
     },
     {
         "target": "西红柿",
-        "key": "tomato",
+        "cue_key": "p4",
         "aliases": ["西红柿", "番茄"],
         "category_file": "10-mis-tomato-category.mp3",
         "mc_file": "10-mis-tomato-mc.mp3",
         "mc_alt_file": "10-mis-tomato-mc-alt.mp3",
-        "category_hint": "蔬菜",
+        "category_hint": "一种食物",
         "mc_options": ["西红柿", "土豆", "胡萝卜"],
         "mc_alt_options": ["黄瓜", "西红柿", "芹菜"],
     },
     {
         "target": "白色",
-        "key": "white",
+        "cue_key": "p5",
         "aliases": ["白色", "白"],
         "category_file": "10-mis-white-category.mp3",
         "mc_file": "10-mis-white-mc.mp3",
@@ -95,97 +84,43 @@ WORD_CONFIG = [
 ]
 
 WORD_INDEX = {item["target"]: item for item in WORD_CONFIG}
-
-FREE_RECALL_PROMPT = """你是 MoCA 延迟回忆任务的词语匹配助手。
-
-目标词列表（固定顺序）: ["腿", "棉布", "学校", "西红柿", "白色"]
-
-你会收到一个 JSON：
-{
-  "mode": "free_recall",
-  "text": "患者本次 ASR 片段",
-  "already_recalled": ["已确认召回的词"]
+_AUDIO_DIR = ASSESSMENT_BANKS_DIR / "moca-8.3-mandarin" / "assets" / "tts-audio"
+_AUDIO_FILES = {
+    "stage10_delayed_recall": "10-delayed-recall.mp3",
+    "stage10_mis_intro": "10-mis-intro.mp3",
+    "stage10_p1_category": "10-mis-leg-category.mp3",
+    "stage10_p1_mc": "10-mis-leg-mc.mp3",
+    "stage10_p1_mc_alt": "10-mis-leg-mc-alt.mp3",
+    "stage10_p2_category": "10-mis-cotton-category.mp3",
+    "stage10_p2_mc": "10-mis-cotton-mc.mp3",
+    "stage10_p2_mc_alt": "10-mis-cotton-mc-alt.mp3",
+    "stage10_p3_category": "10-mis-school-category.mp3",
+    "stage10_p3_mc": "10-mis-school-mc.mp3",
+    "stage10_p3_mc_alt": "10-mis-school-mc-alt.mp3",
+    "stage10_p4_category": "10-mis-tomato-category.mp3",
+    "stage10_p4_mc": "10-mis-tomato-mc.mp3",
+    "stage10_p4_mc_alt": "10-mis-tomato-mc-alt.mp3",
+    "stage10_p5_category": "10-mis-white-category.mp3",
+    "stage10_p5_mc": "10-mis-white-mc.mp3",
+    "stage10_p5_mc_alt": "10-mis-white-mc-alt.mp3",
 }
-
-要求：
-1. 识别 text 中新提到的目标词，允许同义词或近似表达，如“番茄”等于“西红柿”。
-2. 不要重复 already_recalled 中已有的词。
-3. 只输出 report_facing JSON，不要输出其他文字。
-
-<report_facing>
-{"newly_recalled": ["新识别出的目标词"]}
-</report_facing>
-"""
-
-CUED_RECALL_PROMPT = """你是 MoCA MIS 线索提示任务的评分助手。
-
-你会收到一个 JSON：
-{
-  "mode": "cued_recall",
-  "target_word": "当前目标词",
-  "step": "category" | "multiple_choice",
-  "options": ["选项1", "选项2", "选项3"],
-  "text": "患者回答"
-}
-
-要求：
-1. category 步骤：只判断患者是否说出了 target_word 或其同义表达。
-2. multiple_choice 步骤：接受患者直接说出词名、说出“第几个/第二个”等序号、或重复对应选项文字。
-3. 只输出 report_facing JSON，不要输出其他文字。
-
-<report_facing>
-{"is_correct": true}
-</report_facing>
-"""
-
 
 class TranscriptEntry(TypedDict):
     phase: Phase
     step: str
     text: str
+    evaluation_source: str
+    llm_raw_output: str | None
+    matched_words: list[str]
+    target_word: str | None
+    is_correct: bool | None
+    review_required: bool
+    review_reason: str | None
 
 
-FREE_RECALL_SPOKEN_PROMPT = "请回忆此前记忆阶段学习过的词语。"
+FREE_RECALL_PROMPT = """仅返回 <report_facing> JSON。输入含 target_words、aliases、text、already_recalled。仅列出 text 中新说出的精确目标词或 aliases 明确别名；排除 already_recalled，不做语义推断。近音或不确定文本不计入并设 review_required=true。格式：{"newly_recalled":[],"review_required":false}。"""
 
-FREE_RECALL_PROMPT = """你是 MoCA 延迟回忆任务的词语匹配助手。
-
-你会收到一个 JSON:{
-  "mode": "free_recall",
-  "spoken_prompt": "考官刚才对患者说的提示语",
-  "target_words": ["本轮有效目标词，固定顺序"],
-  "text": "患者本次 ASR 片段",
-  "already_recalled": ["已确认召回的词"]
-}
-
-要求：
-1. 只从 target_words 里识别本轮新提到的目标词，允许同义词或近似表达，如“番茄”等于“西红柿”。
-2. spoken_prompt 只是题目上下文，不是患者答案；如果 text 里出现对提示语的重复、复述、流程语或“我说完了”等结束语，一律不要算作召回词。
-3. 不要重复 already_recalled 中已有的词。
-4. 只输出 report_facing JSON，不要输出其他文字。
-<report_facing>
-{"newly_recalled": ["新识别出的目标词"]}
-</report_facing>
-"""
-
-CUED_RECALL_PROMPT = """你是 MoCA MIS 线索提示任务的评分助手。
-你会收到一个 JSON:{
-  "mode": "cued_recall",
-  "spoken_prompt": "考官刚才对患者说的提示语",
-  "target_word": "当前目标词",
-  "step": "category" | "multiple_choice",
-  "options": ["选项1", "选项2", "选项3"],
-  "text": "患者回答"
-}
-
-要求：
-1. spoken_prompt 只是题目上下文，不是患者答案；如果患者只是复述提示语、选项框架、类别名称或流程语，不算答对。
-2. category 步骤：只判断患者是否说出了 target_word 或其同义表达。
-3. multiple_choice 步骤：接受患者直接说出词名、说出“第几个/第二个”等序号、或重复对应选项文字。
-4. 只输出 report_facing JSON，不要输出其他文字。
-<report_facing>
-{"is_correct": true}
-</report_facing>
-"""
+CUED_RECALL_PROMPT = """仅返回 <report_facing> JSON。输入含 target_word、aliases、category_hint 或 options、text。category 仅目标词或明确别名为 true；options 存在时仅明确选择唯一正确选项的文字或序号为 true。复述题干、完整或多个选项、类别名、流程语均为 false，即使含目标词。近音或不确定文本为 false 且 review_required=true。格式：{"is_correct":false,"review_required":false}。"""
 
 
 class RecallSession(TypedDict):
@@ -203,6 +138,8 @@ class RecallSession(TypedDict):
     mis_total: int | None
     transcripts: list[TranscriptEntry]
     pending_after_audio: list[dict]
+    awaiting_audio_id: str | None
+    awaiting_audio_key: str | None
 
 
 recall_sessions: dict[str, RecallSession] = {}
@@ -224,6 +161,8 @@ def create_session(alternate_cues_needed: list[str], target_words: list[str]) ->
         mis_total=None,
         transcripts=[],
         pending_after_audio=[],
+        awaiting_audio_id=None,
+        awaiting_audio_key=None,
     )
 
 
@@ -234,31 +173,28 @@ def initialize_session(user_id: str) -> list[dict]:
     recall_sessions[user_id] = session
     session["pending_after_audio"] = [
         {"type": "show_stop_button"},
-        build_start_recording_event(FREE_RECALL_LABEL, "free_recall"),
+        build_start_recording_event("free_recall"),
     ]
+    event = issue_play_audio_event(session, "stage10_delayed_recall", "free_recall")
     persist_runtime_snapshot(user_id, session)
-    return [build_play_audio_event(["10-delayed-recall.mp3"], FREE_RECALL_LABEL, "free_recall")]
+    return [event]
 
 
-def consume_audio_done(user_id: str) -> list[dict]:
+def consume_audio_done(user_id: str, audio_id: str | None) -> list[dict]:
     session = recall_sessions.get(user_id)
-    if not session or session["phase"] == "done":
+    if (
+        not session
+        or session["phase"] == "done"
+        or not audio_id
+        or audio_id != session["awaiting_audio_id"]
+    ):
         return []
+    session["awaiting_audio_id"] = None
+    session["awaiting_audio_key"] = None
     events = list(session["pending_after_audio"])
     session["pending_after_audio"] = []
-    if (
-        len(events) == 1
-        and events[0].get("type") == "play_audio"
-        and events[0].get("phase") == "cued_recall"
-        and events[0].get("step") in {"category", "multiple_choice"}
-    ):
-        session["pending_after_audio"] = [
-            build_start_recording_event(
-                str(events[0].get("label") or ""),
-                "cued_recall",
-                str(events[0].get("step") or "category"),
-            )
-        ]
+    if len(events) == 1 and events[0].get("type") == "play_category":
+        events = start_category_prompt(session, str(events[0].get("word") or ""))
     persist_runtime_snapshot(user_id, session)
     return events
 
@@ -270,22 +206,41 @@ async def process_segment(user_id: str, transcript: str) -> list[dict]:
 
     text = (transcript or "").strip()
     current_step = "free_recall" if session["phase"] == "free_recall" else session["cued_current_step"]
-    session["transcripts"].append(
-        {"phase": session["phase"], "step": str(current_step), "text": text}
-    )
+    transcript_entry: TranscriptEntry = {
+        "phase": session["phase"],
+        "step": str(current_step),
+        "text": text,
+        "evaluation_source": "not_scored",
+        "llm_raw_output": None,
+        "matched_words": [],
+        "target_word": None,
+        "is_correct": None,
+        "review_required": False,
+        "review_reason": None,
+    }
+    session["transcripts"].append(transcript_entry)
 
     if session["phase"] == "free_recall":
-        newly_recalled = await match_free_recall(text, session["free_recalled"], session["target_words"])
+        match_result = await match_free_recall(text, session["free_recalled"], session["target_words"])
+        newly_recalled = match_result["newly_recalled"]
+        transcript_entry["evaluation_source"] = str(match_result["evaluation_source"])
+        transcript_entry["llm_raw_output"] = (
+            str(match_result["llm_raw_output"])
+            if match_result["llm_raw_output"] is not None
+            else None
+        )
+        transcript_entry["matched_words"] = list(newly_recalled)
+        transcript_entry["review_required"] = bool(match_result.get("review_required"))
+        transcript_entry["review_reason"] = (
+            str(match_result.get("review_reason"))
+            if match_result.get("review_reason") is not None
+            else None
+        )
         for word in newly_recalled:
             if word not in session["free_recalled"]:
                 session["free_recalled"].append(word)
-        if is_ending_text(text) or len(session["free_recalled"]) >= len(session["target_words"]):
-            return finish_free_recall(user_id, session)
         persist_runtime_snapshot(user_id, session)
-        return [
-            build_update_recalled_event(session),
-            build_start_recording_event(FREE_RECALL_LABEL, "free_recall"),
-        ]
+        return [build_start_recording_event("free_recall")]
 
     return await process_cued_segment(user_id, session, text)
 
@@ -302,7 +257,7 @@ async def process_stop(user_id: str) -> list[dict]:
         return finalize_done(user_id, session)
     if session["cued_current_step"] == "category":
         session["cued_current_step"] = "multiple_choice"
-        events = start_multiple_choice_prompt(session, current_word)
+        events = start_multiple_choice_prompt(session, WORD_INDEX[current_word])
     else:
         if current_word not in session["not_recalled"]:
             session["not_recalled"].append(current_word)
@@ -326,9 +281,15 @@ def finish_free_recall(user_id: str, session: RecallSession) -> list[dict]:
         return finalize_done(user_id, session)
 
     session["phase"] = "cued_recall"
-    session["pending_after_audio"] = [build_play_category_event(session["cued_sequence"][0])]
+    session["pending_after_audio"] = [
+        {"type": "play_category", "word": session["cued_sequence"][0]}
+    ]
+    event = issue_play_audio_event(session, "stage10_mis_intro", "cued_recall")
     persist_runtime_snapshot(user_id, session)
-    return [{"type": "hide_stop_button"}, build_play_audio_event(["10-mis-intro.mp3"], MIS_INTRO_LABEL, "cued_recall")]
+    return [
+        {"type": "hide_stop_button"},
+        event,
+    ]
 
 
 async def process_cued_segment(user_id: str, session: RecallSession, transcript: str) -> list[dict]:
@@ -339,33 +300,37 @@ async def process_cued_segment(user_id: str, session: RecallSession, transcript:
     word_cfg = WORD_INDEX[current_word]
     if session["cued_current_step"] == "category":
         category_options: list[str] = []
-        is_correct = await evaluate_cued_recall(
+        evaluation = await evaluate_cued_recall(
             target_word=current_word,
             step="category",
             text=transcript,
             options=category_options,
-            spoken_prompt=build_cued_spoken_prompt("category", word_cfg, category_options),
+            category_hint=str(word_cfg["category_hint"]),
         )
+        is_correct = bool(evaluation["is_correct"])
+        record_latest_cued_evaluation(session, current_word, evaluation)
         if is_correct:
             if current_word not in session["category_cued"]:
                 session["category_cued"].append(current_word)
-            events = [build_update_recalled_event(session), *advance_cued_flow(session)]
+            events = advance_cued_flow(session)
         else:
             session["cued_current_step"] = "multiple_choice"
             events = start_multiple_choice_prompt(session, word_cfg)
     else:
         options = get_multiple_choice_options(session, word_cfg)
-        is_correct = await evaluate_cued_recall(
+        evaluation = await evaluate_cued_recall(
             target_word=current_word,
             step="multiple_choice",
             text=transcript,
             options=options,
-            spoken_prompt=build_cued_spoken_prompt("multiple_choice", word_cfg, options),
+            category_hint=None,
         )
+        is_correct = bool(evaluation["is_correct"])
+        record_latest_cued_evaluation(session, current_word, evaluation)
         if is_correct:
             if current_word not in session["mc_cued"]:
                 session["mc_cued"].append(current_word)
-            events = [build_update_recalled_event(session), *advance_cued_flow(session)]
+            events = advance_cued_flow(session)
         else:
             if current_word not in session["not_recalled"]:
                 session["not_recalled"].append(current_word)
@@ -379,98 +344,130 @@ async def process_cued_segment(user_id: str, session: RecallSession, transcript:
 
 def start_multiple_choice_prompt(session: RecallSession, word_cfg: dict) -> list[dict]:
     use_alt = word_cfg["target"] in session["alternate_cues_needed"]
-    mc_file = word_cfg["mc_alt_file"] if use_alt else word_cfg["mc_file"]
+    audio_key = f"stage10_{word_cfg['cue_key']}_{'mc_alt' if use_alt else 'mc'}"
     session["pending_after_audio"] = [
-        build_start_recording_event(str(word_cfg["target"]), "cued_recall", "multiple_choice")
+        build_start_recording_event("cued_recall", "multiple_choice")
     ]
-    return [build_play_audio_event([str(mc_file)], str(word_cfg["target"]), "cued_recall", "multiple_choice")]
+    return [issue_play_audio_event(session, audio_key, "cued_recall", "multiple_choice")]
 
 
 def advance_cued_flow(session: RecallSession) -> list[dict]:
     session["cued_current_index"] += 1
     session["cued_current_step"] = "category"
     if session["cued_current_index"] >= len(session["cued_sequence"]):
-        session["phase"] = "done"
-        session["pending_after_audio"] = []
-        return [build_task_complete_event(session)]
+        return complete_cued_flow(session)
 
     current_word = session["cued_sequence"][session["cued_current_index"]]
-    session["pending_after_audio"] = [
-        build_start_recording_event(current_word, "cued_recall", "category")
-    ]
-    return [build_play_category_event(current_word)]
+    return start_category_prompt(session, current_word)
 
 
-def build_play_category_event(word: str) -> dict:
+def start_category_prompt(session: RecallSession, word: str) -> list[dict]:
     word_cfg = WORD_INDEX[word]
-    return build_play_audio_event(
-        [str(word_cfg["category_file"])],
-        word,
-        "cued_recall",
-        "category",
-    )
+    session["pending_after_audio"] = [build_start_recording_event("cued_recall", "category")]
+    return [
+        issue_play_audio_event(
+            session,
+            f"stage10_{word_cfg['cue_key']}_category",
+            "cued_recall",
+            "category",
+        )
+    ]
 
 
 def finalize_done(user_id: str, session: RecallSession) -> list[dict]:
     session["phase"] = "done"
     session["free_score"] = len(session["free_recalled"])
-    session["mis_total"] = (
+    session["mis_total"] = calculate_mis_total(session)
+    session["pending_after_audio"] = []
+    session["awaiting_audio_id"] = None
+    session["awaiting_audio_key"] = None
+    persist_runtime_snapshot(user_id, session)
+    persist_result_snapshot(user_id, session)
+    return [build_task_complete_event(session)]
+
+
+def calculate_mis_total(session: RecallSession) -> int:
+    return (
         len(session["free_recalled"]) * 3
         + len(session["category_cued"]) * 2
         + len(session["mc_cued"])
     )
+
+
+def complete_cued_flow(session: RecallSession) -> list[dict]:
+    session["phase"] = "done"
+    session["free_score"] = len(session["free_recalled"])
+    session["mis_total"] = calculate_mis_total(session)
     session["pending_after_audio"] = []
-    persist_runtime_snapshot(user_id, session)
-    persist_result_snapshot(user_id, session)
+    session["awaiting_audio_id"] = None
+    session["awaiting_audio_key"] = None
     return [build_task_complete_event(session)]
 
 
 def build_task_complete_event(session: RecallSession) -> dict:
     return {
         "type": "task_complete",
-        "free_score": session["free_score"],
-        "mis_total": session["mis_total"],
-        "free_recalled": session["free_recalled"],
-        "category_cued": session["category_cued"],
-        "mc_cued": session["mc_cued"],
-        "not_recalled": session["not_recalled"],
+        "phase": "done",
     }
 
 
-def build_update_recalled_event(session: RecallSession) -> dict:
-    return {
-        "type": "update_recalled",
-        "free_recalled": session["free_recalled"],
-        "category_cued": session["category_cued"],
-        "mc_cued": session["mc_cued"],
-        "not_recalled": session["not_recalled"],
-    }
-
-
-def build_play_audio_event(
-    files: list[str],
-    label: str,
+def issue_play_audio_event(
+    session: RecallSession,
+    audio_key: str,
     phase: Phase,
     step: Step | Literal["free_recall"] | None = None,
 ) -> dict:
-    event = {"type": "play_audio", "files": files, "label": label, "phase": phase}
+    audio_id = uuid.uuid4().hex
+    session["awaiting_audio_id"] = audio_id
+    session["awaiting_audio_key"] = audio_key
+    event = {"type": "play_audio", "audio_key": audio_key, "audio_id": audio_id, "phase": phase}
     if step:
         event["step"] = step
     return event
 
 
+def get_pending_audio_path(user_id: str, audio_id: str) -> str | None:
+    session = recall_sessions.get(user_id)
+    if not session or session["phase"] == "done" or audio_id != session["awaiting_audio_id"]:
+        return None
+    filename = _AUDIO_FILES.get(session["awaiting_audio_key"] or "")
+    if not filename:
+        return None
+    path = _AUDIO_DIR / filename
+    return str(path) if path.is_file() else None
+
+
+def resume_session(user_id: str) -> list[dict]:
+    session = recall_sessions.get(user_id)
+    if not session:
+        return []
+    if session["phase"] == "done":
+        return [build_task_complete_event(session)]
+    if session["awaiting_audio_id"] and session["awaiting_audio_key"]:
+        event = {
+            "type": "play_audio",
+            "audio_key": session["awaiting_audio_key"],
+            "audio_id": session["awaiting_audio_id"],
+            "phase": session["phase"],
+        }
+        if session["phase"] == "cued_recall":
+            event["step"] = session["cued_current_step"]
+        return [event]
+    if session["phase"] == "free_recall":
+        return [{"type": "show_stop_button"}, build_start_recording_event("free_recall")]
+    return [build_start_recording_event("cued_recall", session["cued_current_step"])]
+
+
 def build_start_recording_event(
-    label: str,
     phase: Phase,
     step: Step | Literal["free_recall"] | None = None,
 ) -> dict:
-    timeout_seconds = FREE_RECALL_TIMEOUT_SECONDS if phase == "free_recall" else CUED_TIMEOUT_SECONDS
     event = {
         "type": "start_recording",
-        "label": label,
         "phase": phase,
-        "timeout_seconds": timeout_seconds,
     }
+    if phase != "free_recall":
+        event["timeout_seconds"] = CUED_TIMEOUT_SECONDS
     if step:
         event["step"] = step
     return event
@@ -489,15 +486,28 @@ def get_multiple_choice_options(session: RecallSession, word_cfg: dict) -> list[
     return [str(option) for option in options]
 
 
-def build_cued_spoken_prompt(step: Step, word_cfg: dict, options: list[str]) -> str:
-    if step == "category":
-        return f"它属于{word_cfg['category_hint']}。请问是什么？"
-    return f"请从这三个选项里选一个：{options[0]}、{options[1]}、{options[2]}。"
-
-
-def is_ending_text(text: str) -> bool:
-    normalized = normalize_text(text)
-    return any(normalize_text(phrase) in normalized for phrase in ENDING_PHRASES)
+def record_latest_cued_evaluation(
+    session: RecallSession,
+    target_word: str,
+    evaluation: dict[str, object],
+) -> None:
+    if not session["transcripts"]:
+        return
+    entry = session["transcripts"][-1]
+    entry["evaluation_source"] = str(evaluation.get("evaluation_source") or "unknown")
+    entry["llm_raw_output"] = (
+        str(evaluation.get("llm_raw_output"))
+        if evaluation.get("llm_raw_output") is not None
+        else None
+    )
+    entry["target_word"] = target_word
+    entry["is_correct"] = bool(evaluation.get("is_correct"))
+    entry["review_required"] = bool(evaluation.get("review_required"))
+    entry["review_reason"] = (
+        str(evaluation.get("review_reason"))
+        if evaluation.get("review_reason") is not None
+        else None
+    )
 
 
 def compute_alternate_cues_needed(user_id: str) -> list[str]:
@@ -553,6 +563,8 @@ def persist_runtime_snapshot(user_id: str, session: RecallSession) -> None:
                 "free_score": session["free_score"],
                 "mis_total": session["mis_total"],
                 "transcripts": session["transcripts"],
+                "awaiting_audio_id": session["awaiting_audio_id"],
+                "awaiting_audio_key": session["awaiting_audio_key"],
             }
         },
     )
@@ -566,11 +578,15 @@ def persist_result_snapshot(user_id: str, session: RecallSession) -> None:
             "score": int(session["free_score"] or 0),
             "maxScore": 5,
             "scoringVersion": "stage10-mis-v1",
+            "targetWords": session["target_words"],
+            "freeScore": int(session["free_score"] or 0),
             "recalledWords": session["free_recalled"],
             "missingWords": [
                 target for target in session["target_words"] if target not in session["free_recalled"]
             ],
             "transcripts": [item["text"] for item in session["transcripts"]],
+            "transcriptEntries": session["transcripts"],
+            "wordBreakdown": build_word_breakdown(session),
             "mis": {
                 "freeRecallCount": len(session["free_recalled"]),
                 "categoryCuedCount": len(session["category_cued"]),
@@ -586,21 +602,67 @@ def persist_result_snapshot(user_id: str, session: RecallSession) -> None:
     )
 
 
-async def match_free_recall(text: str, already_recalled: list[str], target_words: list[str]) -> list[str]:
+def build_word_breakdown(session: RecallSession) -> list[dict]:
+    rows: list[dict] = []
+    for target in session["target_words"]:
+        if target in session["free_recalled"]:
+            recall_stage = "free_recall"
+            moca_score = 1
+            mis_score = 3
+        elif target in session["category_cued"]:
+            recall_stage = "category_cued"
+            moca_score = 0
+            mis_score = 2
+        elif target in session["mc_cued"]:
+            recall_stage = "multiple_choice_cued"
+            moca_score = 0
+            mis_score = 1
+        else:
+            recall_stage = "not_recalled"
+            moca_score = 0
+            mis_score = 0
+        rows.append(
+            {
+                "target": target,
+                "recallStage": recall_stage,
+                "mocaScore": moca_score,
+                "misScore": mis_score,
+                "usedAlternateCue": target in session["alternate_cues_needed"],
+            }
+        )
+    return rows
+
+
+async def match_free_recall(
+    text: str,
+    already_recalled: list[str],
+    target_words: list[str],
+) -> dict[str, object]:
     from app.core.config import ARK_API_KEY, ARK_BASE_URL, ARK_MODEL
 
     if not text:
-        return []
+        return {
+            "newly_recalled": [],
+            "evaluation_source": "empty_text",
+            "llm_raw_output": None,
+            "review_required": False,
+            "review_reason": None,
+        }
     if not ARK_API_KEY or not ARK_MODEL:
-        return local_match_free_recall(text, already_recalled, target_words)
+        return {
+            "newly_recalled": [],
+            "evaluation_source": "llm_unavailable",
+            "llm_raw_output": None,
+            "review_required": True,
+            "review_reason": "llm_unavailable",
+        }
 
     import httpx
 
     payload = json.dumps(
         {
-            "mode": "free_recall",
-            "spoken_prompt": FREE_RECALL_SPOKEN_PROMPT,
             "target_words": target_words,
+            "aliases": build_accepted_aliases_map(target_words),
             "text": text,
             "already_recalled": already_recalled,
         },
@@ -622,7 +684,7 @@ async def match_free_recall(text: str, already_recalled: list[str], target_words
                         {"role": "user", "content": payload},
                     ],
                     "temperature": 0,
-                    "max_tokens": 256,
+                    "max_tokens": 64,
                 },
             )
             response.raise_for_status()
@@ -630,12 +692,44 @@ async def match_free_recall(text: str, already_recalled: list[str], target_words
         report = extract_report_json(content)
         words = report.get("newly_recalled")
         if isinstance(words, list):
+            review_required = report.get("review_required")
+            if not isinstance(review_required, bool):
+                return {
+                    "newly_recalled": [],
+                    "evaluation_source": "llm_invalid",
+                    "llm_raw_output": content,
+                    "review_required": True,
+                    "review_reason": "llm_invalid",
+                }
             allowed_words = set(target_words)
-            return [word for word in words if word in allowed_words and word not in already_recalled]
-    except Exception as exc:
-        print(f"[recall] free recall llm failed, fallback to local rules: {exc}")
+            valid_words = [
+                word for word in words if word in allowed_words and word not in already_recalled
+            ]
+            if len(valid_words) != len(words):
+                return {
+                    "newly_recalled": [],
+                    "evaluation_source": "llm_invalid",
+                    "llm_raw_output": content,
+                    "review_required": True,
+                    "review_reason": "llm_invalid",
+                }
+            return {
+                "newly_recalled": valid_words,
+                "evaluation_source": "llm",
+                "llm_raw_output": content,
+                "review_required": review_required,
+                "review_reason": "asr_uncertain" if review_required else None,
+            }
+    except Exception:
+        print("[recall] free recall llm failed")
 
-    return local_match_free_recall(text, already_recalled, target_words)
+    return {
+        "newly_recalled": [],
+        "evaluation_source": "llm_invalid",
+        "llm_raw_output": None,
+        "review_required": True,
+        "review_reason": "llm_invalid",
+    }
 
 
 async def evaluate_cued_recall(
@@ -644,28 +738,39 @@ async def evaluate_cued_recall(
     step: Step,
     text: str,
     options: list[str],
-    spoken_prompt: str,
-) -> bool:
+    category_hint: str | None,
+) -> dict[str, object]:
     from app.core.config import ARK_API_KEY, ARK_BASE_URL, ARK_MODEL
 
     if not text:
-        return False
+        return {
+            "is_correct": False,
+            "evaluation_source": "empty_text",
+            "llm_raw_output": None,
+            "review_required": False,
+            "review_reason": None,
+        }
     if not ARK_API_KEY or not ARK_MODEL:
-        return local_evaluate_cued_recall(target_word, step, text, options)
+        return {
+            "is_correct": False,
+            "evaluation_source": "llm_unavailable",
+            "llm_raw_output": None,
+            "review_required": True,
+            "review_reason": "llm_unavailable",
+        }
 
     import httpx
 
-    payload = json.dumps(
-        {
-            "mode": "cued_recall",
-            "spoken_prompt": spoken_prompt,
-            "target_word": target_word,
-            "step": step,
-            "options": options,
-            "text": text,
-        },
-        ensure_ascii=False,
-    )
+    payload_data: dict[str, object] = {
+        "target_word": target_word,
+        "aliases": get_accepted_aliases(target_word),
+        "text": text,
+    }
+    if step == "category":
+        payload_data["category_hint"] = category_hint or ""
+    else:
+        payload_data["options"] = options
+    payload = json.dumps(payload_data, ensure_ascii=False)
 
     try:
         async with httpx.AsyncClient(timeout=30) as client:
@@ -682,64 +787,119 @@ async def evaluate_cued_recall(
                         {"role": "user", "content": payload},
                     ],
                     "temperature": 0,
-                    "max_tokens": 128,
+                    "max_tokens": 32,
                 },
             )
             response.raise_for_status()
         content = response.json().get("choices", [{}])[0].get("message", {}).get("content", "")
         report = extract_report_json(content)
-        return bool(report.get("is_correct"))
-    except Exception as exc:
-        print(f"[recall] cued recall llm failed, fallback to local rules: {exc}")
+        is_correct = report.get("is_correct")
+        if not isinstance(is_correct, bool):
+            return {
+                "is_correct": False,
+                "evaluation_source": "llm_invalid",
+                "llm_raw_output": content,
+                "review_required": True,
+                "review_reason": "llm_invalid",
+            }
+        review_required = report.get("review_required")
+        if not isinstance(review_required, bool):
+            return {
+                "is_correct": False,
+                "evaluation_source": "llm_invalid",
+                "llm_raw_output": content,
+                "review_required": True,
+                "review_reason": "llm_invalid",
+            }
+        if step == "multiple_choice" and has_multiple_choice_echo(text, target_word, options):
+            return {
+                "is_correct": False,
+                "evaluation_source": "llm_guard",
+                "llm_raw_output": content,
+                "review_required": False,
+                "review_reason": None,
+            }
+        return {
+            "is_correct": is_correct,
+            "evaluation_source": "llm",
+            "llm_raw_output": content,
+            "review_required": review_required,
+            "review_reason": "asr_uncertain" if review_required else None,
+        }
+    except Exception:
+        print("[recall] cued recall llm failed")
+        return {
+            "is_correct": False,
+            "evaluation_source": "llm_error",
+            "llm_raw_output": None,
+            "review_required": True,
+            "review_reason": "llm_error",
+        }
 
-    return local_evaluate_cued_recall(target_word, step, text, options)
+
+def build_accepted_aliases_map(target_words: list[str]) -> dict[str, list[str]]:
+    return {target: get_accepted_aliases(target) for target in target_words}
 
 
-def local_match_free_recall(text: str, already_recalled: list[str], target_words: list[str]) -> list[str]:
+def get_accepted_aliases(target_word: str) -> list[str]:
+    word_cfg = WORD_INDEX.get(target_word)
+    if not word_cfg:
+        return [target_word]
+    aliases = [str(alias).strip() for alias in word_cfg["aliases"] if str(alias).strip()]
+    if target_word not in aliases:
+        aliases.insert(0, target_word)
+    return aliases
+
+
+def has_multiple_choice_echo(text: str, target_word: str, options: list[str]) -> bool:
     normalized = normalize_text(text)
-    hits: list[str] = []
-    for target in target_words:
-        if target in already_recalled:
-            continue
-        item = WORD_INDEX.get(target)
-        if not item:
-            continue
-        if any(normalize_text(alias) in normalized for alias in item["aliases"]):
-            hits.append(target)
-    return hits
+    option_texts = {
+        normalize_text(option)
+        for option in options
+        if normalize_text(option)
+    }
+    matched = {option for option in option_texts if option in normalized}
+    return (
+        len(option_texts) == 3
+        and matched == option_texts
+        and not has_explicit_multiple_choice_selection(normalized, target_word, options)
+    )
 
 
-def local_evaluate_cued_recall(
-    target_word: str,
-    step: Step,
-    text: str,
-    options: list[str],
+def has_explicit_multiple_choice_selection(
+    normalized_text: str, target_word: str, options: list[str]
 ) -> bool:
-    normalized = normalize_text(text)
-    word_cfg = WORD_INDEX[target_word]
-    if any(normalize_text(alias) in normalized for alias in word_cfg["aliases"]):
-        return True
-    if step == "category":
+    normalized_target = normalize_text(target_word)
+    if not normalized_target:
         return False
 
-    if not options:
-        return False
-    correct_index = next(
-        (index for index, option in enumerate(options, start=1) if option == target_word),
+    selection_marker = r"(?:我(?:选择|选)|选择|选|答案(?:是|为)|选项(?:是|为))"
+    if re.search(
+        rf"{selection_marker}(?:的是)?{re.escape(normalized_target)}",
+        normalized_text,
+    ):
+        return True
+
+    target_index = next(
+        (
+            index
+            for index, option in enumerate(options, start=1)
+            if normalize_text(option) == normalized_target
+        ),
         None,
     )
-    if correct_index is None:
+    if target_index is None:
         return False
 
-    ordinal_tokens = {
-        1: ["第一个", "第1个", "一个", "1"],
-        2: ["第二个", "第2个", "二个", "2"],
-        3: ["第三个", "第3个", "三个", "3"],
-    }
-    if any(token in normalized for token in ordinal_tokens.get(correct_index, [])):
-        return True
-
-    return normalize_text(options[correct_index - 1]) in normalized
+    chinese_index = ("一", "二", "三")[target_index - 1]
+    if target_index == 1:
+        ordinal = r"(?:第(?:1|一)(?:个|项|号)|(?:1|一)(?:项|号))"
+    else:
+        ordinal = rf"(?:第)?(?:{target_index}|{chinese_index})(?:个|项|号)"
+    return bool(
+        re.search(rf"{selection_marker}{ordinal}", normalized_text)
+        or re.search(ordinal, normalized_text)
+    )
 
 
 def extract_report_json(content: str) -> dict:

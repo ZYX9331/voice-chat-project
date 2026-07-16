@@ -6,14 +6,25 @@ import type {
 import { uid } from "./uid";
 import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 
+type MockRole = "user" | "clinician" | "admin";
+type PublicRegisterRole = Exclude<MockRole, "admin">;
+
 type MockUser = {
   id: string;
   username: string;
-  role: "user" | "admin";
+  role: MockRole;
+  organization?: string;
 };
 
 type StoredUser = MockUser & {
   password: string;
+};
+
+type MockRegisterInput = {
+  username: string;
+  password: string;
+  role?: PublicRegisterRole;
+  organization?: string;
 };
 
 type MockSession = SessionDetail & {
@@ -43,7 +54,7 @@ function normalizeUsername(username: string) {
   return username.trim().toLowerCase();
 }
 
-function inferRole(username: string): "user" | "admin" {
+function inferRole(username: string): MockRole {
   return ADMIN_USERNAMES.has(username) ? "admin" : "user";
 }
 
@@ -180,7 +191,7 @@ function currentUserFromToken(token: string | null, state: MockState): MockUser 
   if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
   const username = normalizeUsername(token.slice(TOKEN_PREFIX.length));
   const user = state.users.find((item) => item.username === username);
-  return user ? { id: user.id, username: user.username, role: user.role } : null;
+  return user ? toPublicUser(user) : null;
 }
 
 function ensureCurrentUser(state: MockState) {
@@ -191,7 +202,12 @@ function ensureCurrentUser(state: MockState) {
   return user;
 }
 
-function ensureUserState(state: MockState, username: string, password: string) {
+function ensureUserState(
+  state: MockState,
+  username: string,
+  password: string,
+  options?: { role?: MockRole; organization?: string }
+) {
   const normalized = normalizeUsername(username);
   let user = state.users.find((item) => item.username === normalized);
   if (!user) {
@@ -199,7 +215,8 @@ function ensureUserState(state: MockState, username: string, password: string) {
       id: uid("user"),
       username: normalized,
       password: password || "demo1234",
-      role: inferRole(normalized),
+      role: options?.role || inferRole(normalized),
+      organization: options?.organization?.trim() || undefined,
     };
     state.users.push(user);
     state.sessions.unshift(
@@ -219,7 +236,12 @@ function ensureUserState(state: MockState, username: string, password: string) {
 }
 
 function toPublicUser(user: StoredUser): MockUser {
-  return { id: user.id, username: user.username, role: user.role };
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role,
+    organization: user.organization,
+  };
 }
 
 function cloneSession(session: MockSession): SessionDetail {
@@ -293,10 +315,17 @@ export async function mockLogin(username: string, password: string) {
   };
 }
 
-export async function mockRegister(username: string, password: string) {
-  const normalized = normalizeUsername(username);
+export async function mockRegister(input: MockRegisterInput) {
+  const normalized = normalizeUsername(input.username);
+  const password = input.password || "";
+  const role: PublicRegisterRole = input.role === "clinician" ? "clinician" : "user";
+  const organization = (input.organization || "").trim();
+
   if (!normalized || !password.trim()) {
     throw new Error("Registration failed: username and password are required.");
+  }
+  if (role === "clinician" && !organization) {
+    throw new Error("Registration failed: organization is required.");
   }
 
   const state = loadState();
@@ -305,7 +334,10 @@ export async function mockRegister(username: string, password: string) {
     throw new Error("Registration failed: username already exists.");
   }
 
-  const user = ensureUserState(state, normalized, password);
+  const user = ensureUserState(state, normalized, password, {
+    role,
+    organization,
+  });
   saveState(state);
 
   return {

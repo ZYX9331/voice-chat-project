@@ -162,6 +162,8 @@ function Import-EnvFile {
 
     Write-Host "Loading environment variables from $EnvFile" -ForegroundColor Cyan
 
+    $loadedFromFile = @{}
+
     foreach ($line in Get-Content $EnvFile) {
         $trimmed = $line.Trim()
         if (-not $trimmed) {
@@ -186,7 +188,13 @@ function Import-EnvFile {
         }
 
         if ($name) {
-            Set-EnvIfMissing -Name $name -Value (Normalize-EnvValue $value)
+            $normalizedValue = Normalize-EnvValue $value
+            if ($loadedFromFile.ContainsKey($name)) {
+                Set-Item -Path "Env:$name" -Value $normalizedValue
+            } else {
+                Set-EnvIfMissing -Name $name -Value $normalizedValue
+                $loadedFromFile[$name] = $true
+            }
         }
     }
 
@@ -244,7 +252,6 @@ if (-not (Test-BackendDependencies $venvPython)) {
     Install-BackendDependencies $venvPython
 }
 
-Import-EnvFile (Join-Path $scriptDir ".env.local") | Out-Null
 Import-EnvFile (Join-Path $scriptDir ".env") | Out-Null
 
 $resolvedFfmpeg = Resolve-FfmpegBinary
@@ -255,15 +262,8 @@ if ($resolvedFfmpeg) {
     Write-Warning "ffmpeg was not found automatically. Audio transcription will fail until FFMPEG_BIN or PATH is configured."
 }
 
-$backendHost = Normalize-EnvValue $env:BACKEND_HOST
-if (-not $backendHost) {
-    $backendHost = "0.0.0.0"
-}
-
-$backendPort = Normalize-EnvValue $env:BACKEND_PORT
-if (-not $backendPort) {
-    $backendPort = "8001"
-}
+$backendHost = "127.0.0.1"
+$backendPort = "8001"
 
 $useReload = $Reload.IsPresent -or (
     (Normalize-EnvValue $env:BACKEND_RELOAD) -match '^(1|true|yes|on)$'
@@ -276,7 +276,7 @@ Write-Host "  port:   $backendPort"
 $reloadLabel = if ($useReload) { "on" } else { "off" }
 Write-Host "  reload: $reloadLabel"
 
-$uvicornArgs = @("-m", "uvicorn", "main:app", "--host", $backendHost, "--port", $backendPort)
+$uvicornArgs = @("-m", "uvicorn", "app.main:app", "--host", $backendHost, "--port", $backendPort, "--env-file", ".env")
 if ($useReload) {
     $uvicornArgs += "--reload"
 }

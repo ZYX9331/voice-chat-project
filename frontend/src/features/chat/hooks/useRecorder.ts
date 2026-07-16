@@ -18,12 +18,14 @@ type WindowWithWebkitAudioContext = Window &
     webkitAudioContext?: typeof AudioContext;
   };
 
-type UseRecorderOptions = {
+export type UseRecorderOptions = {
   autoStopOnSilence?: boolean;
   silenceMs?: number;
   silenceLevelThreshold?: number;
   speechLevelThreshold?: number;
   minRecordingMs?: number;
+  onStreamReady?: (stream: MediaStream) => void | Promise<void>;
+  onStreamStopped?: () => void | Promise<void>;
 };
 
 const DEFAULT_SILENCE_MS = 4000;
@@ -248,6 +250,11 @@ export function useRecorder(options: UseRecorderOptions = {}) {
             streamRef.current.getTracks().forEach((track) => track.stop());
           }
           streamRef.current = null;
+          try {
+            await options.onStreamStopped?.();
+          } catch {
+            // A realtime observer must never block archival recording teardown.
+          }
           resetSilenceState();
 
           if (blob.size === 0) {
@@ -267,6 +274,11 @@ export function useRecorder(options: UseRecorderOptions = {}) {
       recorder.start();
       recordingStartedAtRef.current = performance.now();
       setStatus("recording");
+      try {
+        void Promise.resolve(options.onStreamReady?.(stream)).catch(() => {});
+      } catch {
+        // A realtime observer must never prevent the archival recorder from starting.
+      }
     } catch (err) {
       console.error("[Recorder] getUserMedia failed:", err);
       void cleanupAudioMeter();

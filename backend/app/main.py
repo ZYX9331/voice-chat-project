@@ -21,7 +21,7 @@ from app.features.sessions.routes import get_router as get_session_router
 from app.features.tts.routes import get_router as get_tts_router
 
 # 创建 FastAPI 应用实例（应用名 + 版本）
-app = FastAPI(title="Voice Chat Backend (AUC + Ark + Session History)", version="0.6")
+app = FastAPI(title="Voice Chat Backend (SAUC + Ark + Session History)", version="0.6")
 init_database()
 
 # 从配置读取额外允许的 CORS 域名（环境变量 ALLOW_ORIGINS，逗号分隔）
@@ -60,7 +60,15 @@ from app.features.ad_test.fluency_routes import router as fluency_router
 app.include_router(fluency_router)
 # abstraction: Stage 9 抽象思维 SSE + LLM 状态机
 from app.features.ad_test.abstraction_routes import router as abstraction_router
+from app.features.ad_test.abstraction_service import recover_pending_formal_jobs
+from app.features.ad_test.late_stage_audit import configure_late_stage_audit_store_lock
+configure_late_stage_audit_store_lock(STORE_LOCK)
 app.include_router(abstraction_router)
+
+
+@app.on_event("startup")
+async def recover_stage9_formal_jobs():
+    await recover_pending_formal_jobs()
 # recall: Stage 10 延迟回忆 + MIS SSE + 非流式 ASR
 from app.features.ad_test.recall_routes import router as recall_router
 app.include_router(recall_router)

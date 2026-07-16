@@ -1,15 +1,16 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef } from "react";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
+import MocaLateStageOperatorFeedback from "@features/ad-test/components/moca/MocaLateStageOperatorFeedback";
+import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGuideCard";
 import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
 import { useSseDrivenMocaStage } from "@features/ad-test/hooks/useSseDrivenMocaStage";
-import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types/adTest";
-import { AsrTranscriptPanel } from "@shared/asr/AsrTranscriptPanel";
-
-type Scores = {
-  pair1: number | null;
-  pair2: number | null;
-};
+import { useStreamAsr } from "@shared/asr/useStreamAsr";
+import type {
+  AdTestAudioReadyOptions,
+  TestStage,
+} from "@features/ad-test/types/adTest";
+import type { LlmDialogueEntryInput } from "@features/ad-test/types/llmDialogue";
 
 type Props = {
   stage: TestStage;
@@ -19,24 +20,22 @@ type Props = {
   onStageComplete?: () => void;
   onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
   disabled?: boolean;
+  onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
 };
 
 const AUDIO_BASE = "/api/v1/ad-test/banks/moca-8.3-mandarin/assets/tts-audio";
-const DEFAULT_LABEL = "练习题：桔子和香蕉";
-const DEFAULT_SCORES: Scores = { pair1: null, pair2: null };
 
 function readLabel(payload: Record<string, unknown>) {
   return typeof payload.label === "string" ? payload.label : "";
 }
 
-function readScores(payload: Record<string, unknown>): Scores {
-  const scores = payload.scores && typeof payload.scores === "object"
-    ? (payload.scores as Partial<Scores>)
-    : {};
-  return {
-    pair1: typeof scores.pair1 === "number" ? scores.pair1 : null,
-    pair2: typeof scores.pair2 === "number" ? scores.pair2 : null,
-  };
+function getPromptText(payload: Record<string, unknown>) {
+  const files = Array.isArray(payload.files) ? payload.files : [];
+  if (files.includes("09-abstraction-example-correct.mp3")) return "对的，它们都是水果。";
+  if (files.includes("09-abstraction-hint.mp3")) return "告诉我这些东西属于另外哪个类别。";
+  if (files.includes("09-abstraction-example-reveal.mp3")) return "它们也都是水果，对吧。";
+  const label = readLabel(payload);
+  return label ? `请说明“${label.replace(/^题目\s*\d+：?/, "")}”属于哪一类。` : "请回答当前题目。";
 }
 
 export default function MocaAbstractionStage({
@@ -46,13 +45,42 @@ export default function MocaAbstractionStage({
   onAudioReady,
   onRecordingStateChange,
   disabled = false,
+  onLlmDialogueEntry,
 }: Props) {
-  const [promptLabel, setPromptLabel] = useState(DEFAULT_LABEL);
-  const [scores, setScores] = useState<Scores>(DEFAULT_SCORES);
+  const realtimeTranscriptRef = useRef("");
+  const realtimeStopRef = useRef<Promise<string> | null>(null);
+  const realtimeAsr = useStreamAsr({
+    stage: 9,
+    onTranscript: (text) => {
+      realtimeTranscriptRef.current = text.trim();
+    },
+  });
+
+  const startRealtimeAsr = useCallback(
+    (stream: MediaStream) => {
+      realtimeTranscriptRef.current = "";
+      realtimeStopRef.current = null;
+      const asrStream = new MediaStream(stream.getTracks().map((track) => track.clone()));
+      void realtimeAsr.start(asrStream);
+    },
+    [realtimeAsr.start]
+  );
+
+  const stopRealtimeAsr = useCallback(() => {
+    realtimeStopRef.current = realtimeAsr.stop().then((text) => {
+      const normalized = text.trim();
+      if (normalized) realtimeTranscriptRef.current = normalized;
+      return normalized;
+    });
+  }, [realtimeAsr.stop]);
+
+  const getRealtimeTranscript = useCallback(async () => {
+    const finalText = await realtimeStopRef.current;
+    return finalText || realtimeTranscriptRef.current;
+  }, []);
 
   const handleTaskComplete = useCallback(
-    (payload: Record<string, unknown>) => {
-      setScores(readScores(payload));
+    () => {
       onAudioReady(new Blob([], { type: "audio/webm" }), {
         shouldAdvanceStage: true,
         advanceImmediately: true,
@@ -65,100 +93,76 @@ export default function MocaAbstractionStage({
   const runtime = useSseDrivenMocaStage({
     disabled,
     streamPath: "/api/v1/ad-test/abstraction/stream",
+    resumePath: "/api/v1/ad-test/abstraction/resume",
     initPath: "/api/v1/ad-test/abstraction/init",
     submitPath: "/api/v1/ad-test/abstraction/respond",
     audioDonePath: "/api/v1/ad-test/abstraction/audio-done",
+    stopPath: "/api/v1/ad-test/abstraction/stop",
     audioFileName: `stage${stage}-abstraction.webm`,
     defaultTimeoutSeconds: 30,
+    recorderOptions: { autoStopOnSilence: false },
     getAudioUrl: (file) => `${AUDIO_BASE}/${file}`,
+    initialAudioFiles: ["09-abstraction-question-1.mp3"],
     onRecordingStateChange,
+    onRecorderStreamStart: startRealtimeAsr,
+    onRecorderStreamStop: stopRealtimeAsr,
+    getRealtimeTranscript,
+    realtimeTranscriptSource: true,
     uploadStatusText: "正在上传音频并识别...",
     emptyTranscriptText: "(timeout: no response)",
-    transcriptUnavailableText: "(transcript unavailable)",
+    transcriptUnavailableText: "转写结果暂不可用",
     onPlayAudio: (payload) => {
-      const label = readLabel(payload);
-      if (label) setPromptLabel(label);
+      onLlmDialogueEntry?.({ stage: 9, speaker: "examiner", content: getPromptText(payload) });
     },
-    onStartRecording: (payload) => {
-      const label = readLabel(payload);
-      if (label) setPromptLabel(label);
+    onTranscript: (transcript) => {
+      onLlmDialogueEntry?.({ stage: 9, speaker: "participant", content: transcript });
     },
-    onTaskComplete: handleTaskComplete,
-    onDebugPause: () => {
-      setScores(DEFAULT_SCORES);
+    onTaskComplete: () => {
+      onLlmDialogueEntry?.({ stage: 9, speaker: "system", content: "本题作答已结束。" });
+      handleTaskComplete();
     },
   });
-
-  const phase = runtime.phase;
-  const transcriptStatus = runtime.transcriptStatus;
-  const scoreText = (score: number | null) => {
-    if (score === null) return "-";
-    return score === 1 ? "正确" : "未得分";
-  };
 
   return (
     <MocaStageFrame
       stage={stage}
       title={title}
       totalStages={MOCA_TOTAL_STAGES}
+      compact
       description={description}
       footer={
-        phase === "done" ? (
-          <p className="text-center text-sm text-slate-400">等待跳转...</p>
-        ) : (
+        runtime.audioPlaybackError ? (
           <MocaFamilyActionButton
-            label={phase === "listening" ? "我说完了" : "认真听完指导语后作答"}
-            onClick={phase === "listening" ? () => void runtime.submitCurrent() : undefined}
-            disabled={disabled || phase !== "listening"}
-            active={phase === "listening"}
+            label="重播"
+            onClick={() => runtime.replayPendingAudio()}
+            disabled={disabled}
           />
-        )
+        ) : runtime.submissionError ? (
+          <MocaFamilyActionButton
+            label="恢复当前题目"
+            onClick={() => void runtime.submitCurrent()}
+            disabled={disabled}
+          />
+        ) : runtime.phase !== "done" ? (
+          <MocaFamilyActionButton
+            label="我说完了"
+            onClick={runtime.phase === "listening" ? () => void runtime.submitCurrent() : undefined}
+            disabled={disabled || runtime.phase !== "listening"}
+            active={runtime.phase === "listening"}
+          />
+        ) : null
       }
     >
-      <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col px-4 py-6">
-        <div className="mt-4 rounded-[1.5rem] border border-slate-200 bg-white px-5 py-4 text-base leading-7 text-slate-800 shadow-sm">
-          我会告诉您两个词语。请告诉我，它们属于哪一类。
-        </div>
-
-        <div className="mt-6 rounded-[1.75rem] border border-slate-200 bg-white px-6 py-5 text-center shadow-sm">
-          <div className="text-sm font-semibold tracking-[0.2em] text-slate-500">
-            {phase === "booting"
-              ? "准备中"
-              : phase === "playing"
-                ? "正在播放"
-                : phase === "listening"
-                  ? "请作答"
-                  : phase === "thinking"
-                    ? "识别处理中"
-                    : "完成"}
-          </div>
-          <div className="mt-3 text-lg font-semibold text-slate-700">{promptLabel}</div>
-          {phase === "listening" && runtime.secondsLeft !== null ? (
-            <div className="mt-2 text-sm text-slate-500">剩余 {runtime.secondsLeft} 秒</div>
-          ) : null}
-          <div className="mt-2 text-sm text-slate-500">
-            题目 1：{scoreText(scores.pair1)} | 题目 2：{scoreText(scores.pair2)}
-          </div>
-        </div>
-
-        <div className="mt-6">
-          <AsrTranscriptPanel
-            status={transcriptStatus}
-            transcript={runtime.latestTranscript}
-            error={runtime.recorder.errorMessage || null}
-            showDebug={false}
-            debugTag="abstraction-ui-2026-06-04-01"
-            debug={{
-              wsUrl: "",
-              hasToken: false,
-              inputSampleRate: 0,
-              sentChunks: 0,
-              inputRms: Number(runtime.recorder.inputLevel.toFixed(4)),
-              serverReceivedChunks: 0,
-            }}
-            label="分段识别"
-          />
-        </div>
+      <div className="moca-late-stage-content">
+        <MocaPromptGuideCard isPromptPlaying={runtime.phase === "playing"} />
+        <MocaLateStageOperatorFeedback
+          status={runtime.phase === "listening" ? realtimeAsr.status : runtime.transcriptStatus}
+          inputLevel={
+            runtime.phase === "listening"
+              ? realtimeAsr.debug.inputRms
+              : runtime.recorder.inputLevel
+          }
+        />
       </div>
     </MocaStageFrame>
   );

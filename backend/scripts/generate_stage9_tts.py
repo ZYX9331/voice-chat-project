@@ -14,8 +14,9 @@ OUTPUT_DIR = (
 )
 
 FILES = [
+    ("09-abstraction-example-correct.mp3", "对的，它们都是水果。"),
     ("09-abstraction-hint.mp3", "告诉我这些东西属于另外哪个类别"),
-    ("09-abstraction-example-reveal.mp3", "它们都属于水果，对吧"),
+    ("09-abstraction-example-reveal.mp3", "它们也都是水果，对吧。"),
 ]
 
 async def main():

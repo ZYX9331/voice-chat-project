@@ -21,6 +21,22 @@ type UseSessionStateParams = {
   setIsHydratingSession: (value: boolean) => void;
 };
 
+const HISTORY_QUERY_MIN_LENGTH = 2;
+
+function sessionMatchesHistoryQuery(session: SessionMeta, query: string) {
+  const haystack = [
+    session.title,
+    session.lastPreview,
+    session.updatedAt,
+    session.createdAt,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  return haystack.includes(query);
+}
+
 export function useSessionState({
   isUploading,
   resetTtsPlayback,
@@ -47,6 +63,17 @@ export function useSessionState({
   const [currentSessionLastInitiativeAt, setCurrentSessionLastInitiativeAt] =
     useState<string>("");
   const [messages, setMessages] = useState<ChatMsg[]>([]);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const normalizedHistoryQuery = historyQuery.trim().toLowerCase();
+  const effectiveHistoryQuery =
+    normalizedHistoryQuery.length >= HISTORY_QUERY_MIN_LENGTH
+      ? normalizedHistoryQuery
+      : "";
+  const filteredSessions = effectiveHistoryQuery
+    ? sessions.filter((session) =>
+        sessionMatchesHistoryQuery(session, effectiveHistoryQuery)
+      )
+    : sessions;
 
   function resetCurrentSessionView() {
     setCurrentSessionId("");
@@ -187,6 +214,8 @@ export function useSessionState({
 
   return {
     sessions,
+    filteredSessions,
+    historyQuery,
     sessionsLoading,
     currentSessionId,
     currentSessionTitle,
@@ -204,6 +233,7 @@ export function useSessionState({
     setCurrentSessionUnansweredCount,
     setCurrentSessionLastInitiativeAt,
     setMessages,
+    setHistoryQuery,
     refreshSessions,
     openSession,
     bootstrap,
