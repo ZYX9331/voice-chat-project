@@ -27,7 +27,8 @@ test("stage 6 digit spans use a shared capture for realtime ASR and archival aud
   assert.match(multiStep, /transcriptSource,/);
   assert.match(multiStep, /isSerialSevensStep \|\| isRealtimeAsrVoiceStep/);
   assert.match(multiStep, /isRealtimeAsrVoiceStep \? \(\s*<MocaLateStageOperatorFeedback/);
-  assert.match(multiStep, /transcript=\{streamRecorder\.transcript \|\| streamRecorder\.finalText\}/);
+  assert.match(multiStep, /inputLevel=\{streamRecorder\.debug\.inputRms\}/);
+  assert.doesNotMatch(multiStep, /<MocaLateStageOperatorFeedback[\s\S]*?transcript=/);
 });
 
 test("stage 9 submits the final SAUC text from its shared recorder capture", () => {
@@ -37,7 +38,11 @@ test("stage 9 submits the final SAUC text from its shared recorder capture", () 
   assert.match(abstraction, /onRecorderStreamStop: stopRealtimeAsr/);
   assert.match(abstraction, /getRealtimeTranscript,/);
   assert.match(abstraction, /realtimeStopRef\.current = realtimeAsr\.stop\(\)\.then/);
-  assert.match(abstraction, /runtime\.phase === "listening" \? realtimeAsr\.transcript : runtime\.latestTranscript/);
+  assert.match(
+    abstraction,
+    /status=\{runtime\.phase === "listening" \? realtimeAsr\.status : runtime\.transcriptStatus\}/
+  );
+  assert.doesNotMatch(abstraction, /<MocaLateStageOperatorFeedback[\s\S]*?transcript=/);
   assert.match(lateStageHook, /onRecorderStreamStart\?: \(stream: MediaStream\)/);
   assert.match(lateStageHook, /getRealtimeTranscript\?: \(\) => string \| Promise<string>/);
   assert.match(lateStageHook, /const asrStream = new MediaStream\(\s*stream\.getTracks\(\)\.map\(\(track\) => track\.clone\(\)\)\s*\)/);

@@ -120,8 +120,8 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - 新增或修改音频、图片、下载和导出接口时，验证响应头、相对 URL、Range 请求和 Canvas 跨域导出，不能只验证 JSON 接口。
 
 ### 发布流程
-1. 本机完成改动，运行相关测试和 `npm.cmd run build`。
-2. 前端发布：在 `frontend` 运行 `npx.cmd wrangler pages deploy dist --project-name voxsense --branch main --commit-dirty=true`。
+1. 本机完成改动并提交，在指定 Git SHA 的干净 release worktree 中运行 `npm.cmd ci`、相关测试和 `npm.cmd run build`。
+2. 前端发布：只在本机 Windows 的 release worktree `frontend` 目录运行 `.\node_modules\.bin\wrangler.cmd pages deploy dist --project-name voxsense --branch main --commit-hash $releaseCommit`。不得绕过 dirty 检查，腾讯云不得安装或运行 Wrangler。
 3. 后端发布：仅同步必要的代码和依赖到 `/home/ubuntu/voice-chat-project/backend`，然后执行 `sudo systemctl restart voice-chat`。
 4. 验证 `https://voxsense.pages.dev` 加载最新静态资源，再验证 `https://110.40.192.156/health`、登录、患者记录、ASR/LLM WebSocket、Stage 8-11 SSE、筛查音频和导出流程。
 - Pages 发布必须使用 Wrangler 并从 `frontend` 目录执行。Wrangler 应显示没有 Functions 路由；若出现 Functions bundle，立即停止并检查是否误恢复了 `frontend/functions/`。

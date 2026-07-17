@@ -29,6 +29,22 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env --re
 
 Cloudflare Pages 只托管 `dist/` 静态文件。生产构建从 `.env.production` 读取腾讯云 HTTPS API、WebSocket 和 SSE 地址，所有业务请求由浏览器直连腾讯云 Nginx 443；项目不包含 Pages Function，也不依赖 `BACKEND_ORIGIN`、ngrok 或临时 Tunnel。本地开发保持 `VITE_API_BASE` 为空，继续使用 Vite 代理。
 
+## Pages 发布
+
+正式发布必须从指定 Git SHA 的干净 release worktree 构建。在该 worktree 的 `frontend` 目录运行：
+
+```powershell
+npm.cmd ci
+npm.cmd run test:sketch-canvas
+npm.cmd run build
+.\node_modules\.bin\wrangler.cmd pages deploy dist `
+  --project-name voxsense `
+  --branch main `
+  --commit-hash $releaseCommit
+```
+
+Wrangler 已作为精确版本的开发依赖固定，只能在本机 Windows 使用。不得在腾讯云安装或运行 Wrangler，也不得绕过 dirty 工作区检查。
+
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:

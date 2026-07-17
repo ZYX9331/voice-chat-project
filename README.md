@@ -74,6 +74,20 @@ http://127.0.0.1:5173
 ### 对外演示与生产访问
 本机开发服务器只用于本机验证，不对外开放端口。对外入口固定为 `https://voxsense.pages.dev`，Cloudflare Pages 只托管静态前端；生产构建通过 `frontend/.env.production` 的 `VITE_API_BASE`、`VITE_STREAM_ORIGIN` 和 `VITE_AD_TEST_RESULT_WS_ORIGIN` 将所有业务请求直连腾讯云 Nginx 443。不得恢复 Pages Function、ngrok 或临时 Tunnel。
 
+正式发布必须来自指定 Git SHA 的干净 release worktree。在该 worktree 的 `frontend` 目录使用锁文件安装、测试和构建，再调用项目固定的本地 Wrangler：
+
+```powershell
+npm.cmd ci
+npm.cmd run test:sketch-canvas
+npm.cmd run build
+.\node_modules\.bin\wrangler.cmd pages deploy dist `
+  --project-name voxsense `
+  --branch main `
+  --commit-hash $releaseCommit
+```
+
+Wrangler 只能在本机 Windows 运行；不得在腾讯云安装或登录 Wrangler。发布前后均需确认工作区干净，不得绕过 dirty 检查。
+
 ## Smoke Test
 在仓库根目录运行：
 ```powershell

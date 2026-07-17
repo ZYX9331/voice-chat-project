@@ -22,6 +22,11 @@ test("debug skip is local-only, advances one whole stage, and can finish stage 1
   assert.doesNotMatch(handler, /completeAdTestStage|fetch\(/);
   assert.match(pageSource, /\{SHOW_MOCA_DEBUG_SKIP \? \(/);
   assert.match(devModeSource, /SHOW_MOCA_DEBUG_SKIP = import\.meta\.env\.DEV/);
+  assert.match(devModeSource, /SHOW_MOCA_LLM_DIALOGUE = import\.meta\.env\.DEV/);
+  assert.doesNotMatch(
+    devModeSource,
+    /VITE_(?:MOCA_DEBUG_SKIP|MOCA_LLM_DIALOGUE|SHOW_MOCA)/
+  );
   assert.match(pageSource, /Dev 完成筛查/);
 });
 

@@ -23,7 +23,8 @@ import {
   BackendCapabilitiesProvider,
 } from "@shared/runtime/BackendCapabilities";
 
-const AdTestPage = lazy(() => import("@features/ad-test/pages/AdTestPage"));
+const loadAdTestPage = () => import("@features/ad-test/pages/AdTestPage");
+const AdTestPage = lazy(loadAdTestPage);
 const CompanionPage = lazy(() => import("@features/companion/pages/CompanionPage"));
 const AdScreeningAdminPage = lazy(
   () => import("@features/admin/pages/AdScreeningAdminPage")
@@ -146,6 +147,9 @@ export default function App() {
   }, []);
 
   const handleSelectedAuthEntryChange = useCallback((entry: AuthEntry) => {
+    if (entry === "staff") {
+      void loadAdTestPage();
+    }
     handleAuthEntryChange(entry);
     setSelectedAuthEntry(entry);
   }, [handleAuthEntryChange]);

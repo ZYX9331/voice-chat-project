@@ -5,6 +5,7 @@ import {
   getOperatorStartPrefill,
   startAdTestSession,
   submitAdTestAudioInBackground,
+  warmAdTestStageResultTransport,
   type OperatorStartPrefill,
   type StartAdTestSessionMetadata,
 } from "@features/ad-test/api/adTestApi";
@@ -464,6 +465,10 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   });
   const [intakeHydrated, setIntakeHydrated] = useState(false);
   const intakeDraftStorageKey = getIntakeDraftStorageKey(currentUser?.id);
+
+  useEffect(() => {
+    warmAdTestStageResultTransport();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;

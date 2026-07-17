@@ -31,5 +31,5 @@ test("recovery queries the resume endpoint instead of resubmitting an empty answ
 test("a failed submission exposes an explicit recovery action", () => {
   assert.match(stage, /runtime\.submissionError \? \(/);
   assert.match(stage, /label="恢复当前题目"/);
-  assert.match(stage, /runtime\.submissionError \|\| runtime\.recorder\.errorMessage/);
+  assert.match(stage, /onClick=\{\(\) => void runtime\.submitCurrent\(\)\}/);
 });

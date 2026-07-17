@@ -12,6 +12,7 @@ const adTestApi = readSource("../src/features/ad-test/api/adTestApi.ts");
 const drawingStage = readSource(
   "../src/features/ad-test/components/moca/MocaDrawingStage.tsx"
 );
+const adTestPage = readSource("../src/features/ad-test/pages/AdTestPage.tsx");
 
 test("drawing result transport reuses an authenticated WebSocket with HTTP fallback", () => {
   assert.match(transport, /\/api\/v1\/ad-test\/result\/ws/);
@@ -28,4 +29,8 @@ test("drawing result transport reuses an authenticated WebSocket with HTTP fallb
   assert.match(adTestApi, /retrying over HTTP/);
   assert.match(adTestApi, /fetch\(`\$\{API_BASE\}\/api\/v1\/ad-test\/result`/);
   assert.match(drawingStage, /warmAdTestStageResultTransport\(\)/);
+  assert.match(
+    adTestPage,
+    /useEffect\(\(\) => \{\s*warmAdTestStageResultTransport\(\);\s*\}, \[\]\)/
+  );
 });
