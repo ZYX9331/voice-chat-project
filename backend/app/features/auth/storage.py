@@ -2,7 +2,7 @@
 import json
 import uuid
 
-from app.core.config import USERS_FILE
+from app.core.config import APP_ENV, USERS_FILE
 
 DEFAULT_HASH_ITERATIONS = 100000
 DEFAULT_ROLE = "user"
@@ -27,6 +27,12 @@ _DEMO_USERS = [
 ]
 
 
+def _default_users() -> list[dict]:
+    if APP_ENV not in {"development", "test"}:
+        return []
+    return [dict(user) for user in _DEMO_USERS]
+
+
 def normalize_username(value: str) -> str:
     return (value or "").strip().lower()
 
@@ -44,7 +50,7 @@ def compute_password_hash(password: str, salt: str, iterations: int) -> str:
 def ensure_users_file():
     if not USERS_FILE.exists():
         USERS_FILE.write_text(
-            json.dumps({"users": _DEMO_USERS}, ensure_ascii=False, indent=2),
+            json.dumps({"users": _default_users()}, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
 
@@ -77,14 +83,14 @@ def load_users() -> dict:
     ensure_users_file()
     try:
         data = json.loads(USERS_FILE.read_text(encoding="utf-8"))
-        changed = ensure_demo_users(data)
+        changed = ensure_demo_users(data) if APP_ENV in {"development", "test"} else False
         if ensure_user_roles(data):
             changed = True
         if changed:
             save_users(data)
         return data
     except Exception:
-        data = {"users": _DEMO_USERS}
+        data = {"users": _default_users()}
         USERS_FILE.write_text(
             json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
         )

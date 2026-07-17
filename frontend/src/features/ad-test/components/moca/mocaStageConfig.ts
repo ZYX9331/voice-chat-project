@@ -1,4 +1,8 @@
 import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
+import {
+  buildMocaLocalNavigationUnits,
+  type MocaLocalNavigationUnit,
+} from "@features/ad-test/components/moca/mocaLocalNavigation";
 
 export const MOCA_TOTAL_STAGES = 11;
 
@@ -75,6 +79,25 @@ export const MOCA_NAMING_ITEMS = [
   { assetPath: "images/2-1.png", label: "马", audioAssetName: "tts-audio/04-naming-1.mp3" },
   { assetPath: "images/2-2.png", label: "老虎", audioAssetName: "tts-audio/04-naming-2.mp3" },
   { assetPath: "images/2-3.png", label: "鸭子", audioAssetName: "tts-audio/04-naming-3.mp3" },
+] as const;
+
+export const MOCA_MEMORY_TRIALS = [
+  {
+    label: "即时学习第 1 轮",
+    audioAssets: [
+      "tts-audio/05-memory-round-1.mp3",
+      "tts-audio/05-memory-word-list-round-1.mp3",
+    ],
+    completionAudioAssets: [],
+  },
+  {
+    label: "即时学习第 2 轮",
+    audioAssets: [
+      "tts-audio/05-memory-round-2.mp3",
+      "tts-audio/05-memory-word-list-round-1.mp3",
+    ],
+    completionAudioAssets: ["tts-audio/05-memory-delay-reminder.mp3"],
+  },
 ] as const;
 
 export type MocaMultiStep = {
@@ -164,6 +187,160 @@ export const MOCA_MULTI_STEP_STAGE_CONFIG: Record<number, MocaMultiStep[]> = {
   ],
 };
 
+const MOCA_RECALL_CUE_WORDS = [
+  {
+    key: "leg",
+    label: "腿",
+    categoryAudio: "tts-audio/10-mis-leg-category.mp3",
+    multipleChoiceAudio: "tts-audio/10-mis-leg-mc.mp3",
+  },
+  {
+    key: "cotton",
+    label: "棉布",
+    categoryAudio: "tts-audio/10-mis-cotton-category.mp3",
+    multipleChoiceAudio: "tts-audio/10-mis-cotton-mc.mp3",
+  },
+  {
+    key: "school",
+    label: "学校",
+    categoryAudio: "tts-audio/10-mis-school-category.mp3",
+    multipleChoiceAudio: "tts-audio/10-mis-school-mc.mp3",
+  },
+  {
+    key: "tomato",
+    label: "西红柿",
+    categoryAudio: "tts-audio/10-mis-tomato-category.mp3",
+    multipleChoiceAudio: "tts-audio/10-mis-tomato-mc.mp3",
+  },
+  {
+    key: "white",
+    label: "白色",
+    categoryAudio: "tts-audio/10-mis-white-category.mp3",
+    multipleChoiceAudio: "tts-audio/10-mis-white-mc.mp3",
+  },
+] as const;
+
+type NavigationUnitWithoutStage = Omit<MocaLocalNavigationUnit, "stage">;
+
+const drawingUnits: Record<number, NavigationUnitWithoutStage> = {
+  1: {
+    id: "1-drawing",
+    kind: "drawing",
+    label: "交替连线",
+    audioAssets: ["tts-audio/01-trail-making.mp3"],
+  },
+  2: {
+    id: "2-drawing",
+    kind: "drawing",
+    label: "视结构技能（床）",
+    audioAssets: ["tts-audio/02-bed-copy.mp3"],
+  },
+  3: {
+    id: "3-drawing",
+    kind: "drawing",
+    label: "视结构技能（钟）",
+    audioAssets: ["tts-audio/03-clock-drawing.mp3"],
+  },
+};
+
+const navigationUnitsByStage: Record<number, NavigationUnitWithoutStage[]> = {
+  1: [drawingUnits[1]],
+  2: [drawingUnits[2]],
+  3: [drawingUnits[3]],
+  4: MOCA_NAMING_ITEMS.map((item, index) => ({
+    id: `4-naming-${index + 1}`,
+    kind: "voice",
+    label: `命名 ${index + 1}：${item.label}`,
+    audioAssets: [item.audioAssetName],
+    visualAssetPath: item.assetPath,
+  })),
+  5: MOCA_MEMORY_TRIALS.map((trial, index) => ({
+    id: `5-memory-${index + 1}`,
+    kind: "voice",
+    label: trial.label,
+    audioAssets: [...trial.audioAssets],
+    completionAudioAssets: trial.completionAudioAssets
+      ? [...trial.completionAudioAssets]
+      : undefined,
+  })),
+  6: MOCA_MULTI_STEP_STAGE_CONFIG[6].map((step, index) => ({
+    id: `6-attention-${index + 1}`,
+    kind: step.mode === "click" ? "click" : "voice",
+    label: step.label,
+    audioAssets: [...step.audioAssets],
+  })),
+  7: MOCA_MULTI_STEP_STAGE_CONFIG[7].map((step, index) => ({
+    id: `7-repetition-${index + 1}`,
+    kind: "voice",
+    label: step.label,
+    audioAssets: [...step.audioAssets],
+  })),
+  8: [
+    {
+      id: "8-fluency",
+      kind: "voice",
+      label: "词语流畅性",
+      audioAssets: ["tts-audio/08-verbal-fluency-intro.mp3"],
+    },
+  ],
+  9: MOCA_MULTI_STEP_STAGE_CONFIG[9].map((step, index) => ({
+    id: ["9-practice", "9-pair1", "9-pair2"][index],
+    kind: "voice",
+    label: step.label,
+    audioAssets: [...step.audioAssets],
+  })),
+  10: [
+    {
+      id: "10-free_recall",
+      kind: "voice",
+      label: "自由回忆",
+      audioAssets: ["tts-audio/10-delayed-recall.mp3"],
+    },
+    ...MOCA_RECALL_CUE_WORDS.flatMap((word) => [
+      {
+        id: `10-${word.key}-category`,
+        kind: "voice" as const,
+        label: `${word.label}：类别提示`,
+        audioAssets: [word.categoryAudio],
+        conditional: true,
+      },
+      {
+        id: `10-${word.key}-multiple_choice`,
+        kind: "voice" as const,
+        label: `${word.label}：选择提示`,
+        audioAssets: [word.multipleChoiceAudio],
+        conditional: true,
+      },
+    ]),
+  ],
+  11: [
+    {
+      id: "11-DATE_OPEN",
+      kind: "voice",
+      label: "日期",
+      audioAssets: ["tts-audio/11-orientation-date.mp3"],
+    },
+    {
+      id: "11-DATE_FOLLOWUP",
+      kind: "voice",
+      label: "日期补充",
+      audioAssets: ["tts-audio/11-orientation-date-follow-up.mp3"],
+      conditional: true,
+    },
+    {
+      id: "11-LOCATION",
+      kind: "voice",
+      label: "地点",
+      audioAssets: ["tts-audio/11-orientation-location.mp3"],
+    },
+  ],
+};
+
+export const MOCA_LOCAL_NAVIGATION_UNITS = buildMocaLocalNavigationUnits(
+  MOCA_STAGE_META,
+  navigationUnitsByStage
+);
+
 export function getStageAudioAssetNames(stage: number): string[] {
   const names: string[] = [];
 
@@ -181,12 +358,9 @@ export function getStageAudioAssetNames(stage: number): string[] {
   }
 
   if (stage === 5) {
-    names.push(
-      "tts-audio/05-memory-round-1.mp3",
-      "tts-audio/05-memory-word-list-round-1.mp3",
-      "tts-audio/05-memory-round-2.mp3",
-      "tts-audio/05-memory-delay-reminder.mp3"
-    );
+    for (const trial of MOCA_MEMORY_TRIALS) {
+      names.push(...trial.audioAssets, ...(trial.completionAudioAssets ?? []));
+    }
   }
 
   if (stage === 8) {
@@ -194,11 +368,9 @@ export function getStageAudioAssetNames(stage: number): string[] {
   }
 
   if (stage === 11) {
-    names.push(
-      "tts-audio/11-orientation-date.mp3",
-      "tts-audio/11-orientation-date-follow-up.mp3",
-      "tts-audio/11-orientation-location.mp3"
-    );
+    for (const unit of navigationUnitsByStage[11]) {
+      names.push(...unit.audioAssets);
+    }
   }
 
   if (MOCA_MULTI_STEP_STAGE_CONFIG[stage]) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import VoiceRecordButton from "@features/ad-test/components/VoiceRecordButton";
 import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
 import type {
@@ -12,6 +12,7 @@ import {
   MOCA_TOTAL_STAGES,
 } from "@features/ad-test/components/moca/mocaStageConfig";
 import {
+  registerMocaNavigationDiscardHandler,
   subscribeTransientAudioStop,
   stopTransientAudioPlayback,
 } from "@shared/audio/transientAudio";
@@ -32,6 +33,7 @@ type MocaNamingStageProps = {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
+  onMocaUnitChange?: (unitId: string) => void;
   disabled?: boolean;
 };
 
@@ -42,18 +44,35 @@ export default function MocaNamingStage({
   onAutoPlayHandled,
   onAudioReady,
   onRecordingStateChange,
+  onMocaUnitChange,
   disabled = false,
 }: MocaNamingStageProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPreparingPrompt, setIsPreparingPrompt] = useState(false);
   const imagePromiseRef = useRef<Map<string, Promise<void>>>(new Map());
   const playbackTokenRef = useRef(0);
+  const promptDelayTimerRef = useRef<number | null>(null);
+  const promptDelayResolveRef = useRef<(() => void) | null>(null);
   const currentItem = useMemo(() => MOCA_NAMING_ITEMS[currentIndex], [currentIndex]);
   const imageSrc = getAssessmentBankAssetUrl(battery, currentItem.assetPath);
 
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
   const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
+
+  const clearPromptDelayTimer = useCallback(() => {
+    if (promptDelayTimerRef.current !== null) {
+      window.clearTimeout(promptDelayTimerRef.current);
+      promptDelayTimerRef.current = null;
+    }
+    const resolve = promptDelayResolveRef.current;
+    promptDelayResolveRef.current = null;
+    resolve?.();
+  }, []);
+
+  useEffect(() => {
+    onMocaUnitChange?.(`4-naming-${currentIndex + 1}`);
+  }, [currentIndex, onMocaUnitChange]);
 
   function ensurePreloadedImage(url: string) {
     const existing = imagePromiseRef.current.get(url);
@@ -113,7 +132,13 @@ export default function MocaNamingStage({
         // Give the previous recording/playback pipeline more time to settle
         // before short follow-up prompts like naming-2 start speaking.
         await new Promise<void>((resolve) => {
-          setTimeout(resolve, promptDelayMs);
+          clearPromptDelayTimer();
+          promptDelayResolveRef.current = resolve;
+          promptDelayTimerRef.current = window.setTimeout(() => {
+            promptDelayTimerRef.current = null;
+            promptDelayResolveRef.current = null;
+            resolve();
+          }, promptDelayMs);
         });
         if (cancelled || playbackTokenRef.current !== playbackToken) return;
 
@@ -131,19 +156,38 @@ export default function MocaNamingStage({
 
     return () => {
       cancelled = true;
+      clearPromptDelayTimer();
     };
-  }, [battery, currentIndex, currentItem.audioAssetName, imageSrc, startFlow]);
+  }, [
+    battery,
+    clearPromptDelayTimer,
+    currentIndex,
+    currentItem.audioAssetName,
+    imageSrc,
+    startFlow,
+  ]);
 
   // Subscribe to transient audio stop (e.g., stage transition)
   useEffect(
     () =>
       subscribeTransientAudioStop(() => {
         playbackTokenRef.current += 1;
+        clearPromptDelayTimer();
         cancelFlow();
         setIsPreparingPrompt(false);
       }),
-    [cancelFlow]
+    [cancelFlow, clearPromptDelayTimer]
   );
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() => {
+      playbackTokenRef.current += 1;
+      clearPromptDelayTimer();
+      cancelFlow();
+      setIsPreparingPrompt(false);
+    });
+  }, [cancelFlow, clearPromptDelayTimer]);
 
   async function handleRecordingComplete(audioBlob: Blob) {
     const isLastItem = currentIndex >= MOCA_NAMING_ITEMS.length - 1;

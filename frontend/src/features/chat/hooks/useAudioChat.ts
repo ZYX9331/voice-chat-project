@@ -1,5 +1,8 @@
 ﻿import { useEffect } from "react";
 import { API_BASE } from "@shared/config";
+import { useRef } from "react";
+import { registerMocaNavigationDiscardHandler } from "@shared/audio/transientAudio";
+import { createMocaAudioRunScope } from "@features/chat/hooks/mocaAudioRunScope";
 import { getErrorMessage } from "@shared/errorUtils";
 import { requestFullTts, streamSSE } from "@features/chat/api/chatApi";
 import { resolveAudioUrl, uid } from "@features/chat/utils/chatUtils";
@@ -53,6 +56,7 @@ type UseAudioChatParams = {
   onStreamError?: (event?: Extract<StreamEvent, { type: "error" }>) => void;
   setCurrentSessionPromptMode: (mode: string) => void;
   setCurrentSessionUnansweredCount?: (value: number) => void;
+  enableMocaNavigationDiscard?: boolean;
 };
 
 export function useAudioChat({
@@ -83,7 +87,28 @@ export function useAudioChat({
   onStreamError,
   setCurrentSessionPromptMode,
   setCurrentSessionUnansweredCount,
+  enableMocaNavigationDiscard = false,
 }: UseAudioChatParams) {
+  const mocaRunScopeRef =
+    useRef<ReturnType<typeof createMocaAudioRunScope> | null>(null);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || !enableMocaNavigationDiscard) return;
+    const scope =
+      mocaRunScopeRef.current ??
+      (mocaRunScopeRef.current = createMocaAudioRunScope());
+    const unregister = registerMocaNavigationDiscardHandler(() =>
+      scope.discard()
+    );
+    return () => {
+      unregister();
+      if (mocaRunScopeRef.current === scope) {
+        mocaRunScopeRef.current = null;
+      }
+      void scope.discard();
+    };
+  }, [enableMocaNavigationDiscard]);
+
   useEffect(() => {
     if (!audioBlob || !canUseAudioChat) return;
 
@@ -97,6 +122,13 @@ export function useAudioChat({
     let streamSucceeded = false;
     let assistantText = "";
     let resolvedSessionId = currentSessionId;
+    const mocaRunScope =
+      import.meta.env.DEV && enableMocaNavigationDiscard
+        ? mocaRunScopeRef.current ??
+          (mocaRunScopeRef.current = createMocaAudioRunScope())
+        : null;
+    const mocaRun = mocaRunScope?.begin() ?? null;
+    const isCurrent = () => !cancelled && (!mocaRun || mocaRun.isCurrent());
 
     setMessages((prev) => [
       ...prev,
@@ -116,7 +148,7 @@ export function useAudioChat({
     ]);
     setCurrentSessionUnansweredCount?.(0);
 
-    (async () => {
+    const runTask = (async () => {
       try {
         setIsUploading(true);
         setPendingSince(startedAt);
@@ -153,9 +185,10 @@ export function useAudioChat({
           {
             method: "POST",
             body: form,
+            signal: mocaRun?.signal,
           },
           (event) => {
-            if (cancelled) return;
+            if (!isCurrent()) return;
 
             if (event.type === "start") {
               if (event.sessionId) {
@@ -230,15 +263,18 @@ export function useAudioChat({
             }
           }
         );
+        if (!isCurrent()) return;
 
         if (streamSucceeded) {
           if (llmTtsEnabled && assistantText.trim()) {
-            void (async () => {
+            const applyTts = async () => {
               const audioUrl = await requestFullTts(assistantText, resolvedSessionId, {
                 cacheKey: assistantMsgId,
                 messageId: assistantMsgId,
+                signal: mocaRun?.signal,
               });
               if (cancelled) return;
+              if (mocaRun && !mocaRun.isCurrent()) return;
               if (audioUrl) {
                 setMessages((prev) =>
                   prev.map((m) =>
@@ -249,14 +285,20 @@ export function useAudioChat({
                 );
                 setAutoPlayAudioUrl(resolveAudioUrl(audioUrl));
               }
-            })();
+            };
+            if (mocaRun) {
+              await applyTts();
+            } else {
+              void applyTts();
+            }
           }
-          if (promptMode === "companion") {
+          if (promptMode === "companion" && isCurrent()) {
             await refreshSessions();
+            if (!isCurrent()) return;
           }
         }
       } catch (error: unknown) {
-        if (cancelled) return;
+        if (!isCurrent() || mocaRun?.signal.aborted) return;
 
         onStreamError?.();
         setBackendStatus("后端：请求失败 ❌");
@@ -274,17 +316,24 @@ export function useAudioChat({
           )
         );
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setIsUploading(false);
           setPendingSince(null);
           setThinkingSeconds(0);
           setLastLatencySeconds((performance.now() - startedAt) / 1000);
         }
+        mocaRun?.finish();
       }
     })();
+    if (mocaRunScope) {
+      mocaRunScope.track(runTask);
+    }
 
     return () => {
       cancelled = true;
+      if (mocaRunScope) {
+        void mocaRunScope.discard();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [audioBlob, canUseAudioChat]);

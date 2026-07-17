@@ -164,7 +164,7 @@ def _persist_drawing_artifact(patient_id: str, session_id: str, stage: int, resu
                     "drawingArtifact": artifact,
                 },
                 ensure_ascii=False,
-                indent=2,
+                separators=(",", ":"),
             ),
             encoding="utf-8",
         )
@@ -509,7 +509,7 @@ def _write_patient_case_file(data: dict, patient_id: str):
     }
     case_path = AD_TEST_PATIENTS_DIR / f"{safe_storage_name(patient_id)}.json"
     case_path.write_text(
-        json.dumps(case_payload, ensure_ascii=False, indent=2),
+        json.dumps(case_payload, ensure_ascii=False, separators=(",", ":")),
         encoding="utf-8",
     )
 

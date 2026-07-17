@@ -2070,6 +2070,10 @@ button {
   flex-wrap: wrap;
 }
 
+.moca-drawing-submit-row {
+  margin: 0 0 clamp(12px, 1.8vh, 14px);
+}
+
 .moca-task-hint {
   color: #64748b;
   font-size: clamp(13px, 1.4vw, 14px);

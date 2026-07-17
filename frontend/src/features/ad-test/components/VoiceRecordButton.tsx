@@ -4,6 +4,7 @@ import { useAudioRecorder } from "@features/ad-test/hooks/useAudioRecorder";
 import { useCountdown } from "@features/ad-test/hooks/useCountdown";
 import RecordingPopover from "@shared/audio/RecordingPopover";
 import {
+  registerMocaNavigationDiscardHandler,
   registerTransientAudioTransitionHandler,
   subscribeDebugPauseRecording,
 } from "@shared/audio/transientAudio";
@@ -61,7 +62,7 @@ export default function VoiceRecordButton({
   const handleRecorderStreamStop = useCallback(async () => {
     await onRecorderStreamStop?.();
   }, [onRecorderStreamStop]);
-  const { status, audioBlob, errorMessage, inputLevel, start, stop, reset } =
+  const { status, audioBlob, errorMessage, inputLevel, start, stop, discard, reset } =
     useAudioRecorder({
       autoStopOnSilence,
       onStreamReady: handleRecorderStreamStart,
@@ -101,6 +102,22 @@ export default function VoiceRecordButton({
     reset: resetCountdown,
   } = useCountdown(maxSeconds ?? 60, handleStopRecording);
 
+  const discardRecording = useCallback(async () => {
+    discardNextBlobRef.current = true;
+    lastAutoTriggerRef.current = autoStartTrigger;
+    stopCountdown();
+    await discard();
+    discardNextBlobRef.current = false;
+    resetCountdown();
+    onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+  }, [
+    autoStartTrigger,
+    discard,
+    onRecordingStateChange,
+    resetCountdown,
+    stopCountdown,
+  ]);
+
   useEffect(() => {
     if (!audioBlob) return;
     if (discardNextBlobRef.current) {
@@ -139,15 +156,14 @@ export default function VoiceRecordButton({
 
   useEffect(() => {
     return subscribeDebugPauseRecording(async () => {
-      if (status !== "recording") {
-        return;
-      }
-      discardNextBlobRef.current = true;
-      stopCountdown();
-      await stop();
-      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+      await discardRecording();
     });
-  }, [onRecordingStateChange, status, stop, stopCountdown]);
+  }, [discardRecording]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(discardRecording);
+  }, [discardRecording]);
 
   const handleClick = useCallback(async () => {
     if (disabled) return;

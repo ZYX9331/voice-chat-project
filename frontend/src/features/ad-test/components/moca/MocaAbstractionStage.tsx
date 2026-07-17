@@ -1,10 +1,11 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
 import MocaLateStageOperatorFeedback from "@features/ad-test/components/moca/MocaLateStageOperatorFeedback";
 import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGuideCard";
 import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
 import { useSseDrivenMocaStage } from "@features/ad-test/hooks/useSseDrivenMocaStage";
+import { mapStage9PayloadToMocaUnitId } from "@features/ad-test/components/moca/mocaRuntimeUnitMapping";
 import { useStreamAsr } from "@shared/asr/useStreamAsr";
 import type {
   AdTestAudioReadyOptions,
@@ -21,6 +22,7 @@ type Props = {
   onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
   disabled?: boolean;
   onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
+  onMocaUnitChange?: (unitId: string) => void;
 };
 
 const AUDIO_BASE = "/api/v1/ad-test/banks/moca-8.3-mandarin/assets/tts-audio";
@@ -46,7 +48,12 @@ export default function MocaAbstractionStage({
   onRecordingStateChange,
   disabled = false,
   onLlmDialogueEntry,
+  onMocaUnitChange,
 }: Props) {
+  useEffect(() => {
+    onMocaUnitChange?.("9-practice");
+  }, [onMocaUnitChange]);
+
   const realtimeTranscriptRef = useRef("");
   const realtimeStopRef = useRef<Promise<string> | null>(null);
   const realtimeAsr = useStreamAsr({
@@ -93,12 +100,14 @@ export default function MocaAbstractionStage({
   const runtime = useSseDrivenMocaStage({
     disabled,
     streamPath: "/api/v1/ad-test/abstraction/stream",
+    streamTicketPath: "/api/v1/ad-test/abstraction/stream-ticket",
     resumePath: "/api/v1/ad-test/abstraction/resume",
     initPath: "/api/v1/ad-test/abstraction/init",
     submitPath: "/api/v1/ad-test/abstraction/respond",
     audioDonePath: "/api/v1/ad-test/abstraction/audio-done",
     stopPath: "/api/v1/ad-test/abstraction/stop",
     audioFileName: `stage${stage}-abstraction.webm`,
+    useAuthorizationHeader: true,
     defaultTimeoutSeconds: 30,
     recorderOptions: { autoStopOnSilence: false },
     getAudioUrl: (file) => `${AUDIO_BASE}/${file}`,
@@ -111,7 +120,13 @@ export default function MocaAbstractionStage({
     uploadStatusText: "正在上传音频并识别...",
     emptyTranscriptText: "(timeout: no response)",
     transcriptUnavailableText: "转写结果暂不可用",
+    onStartRecording: (payload) => {
+      const unitId = mapStage9PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
+    },
     onPlayAudio: (payload) => {
+      const unitId = mapStage9PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
       onLlmDialogueEntry?.({ stage: 9, speaker: "examiner", content: getPromptText(payload) });
     },
     onTranscript: (transcript) => {

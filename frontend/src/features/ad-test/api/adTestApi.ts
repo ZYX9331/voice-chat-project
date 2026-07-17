@@ -9,6 +9,12 @@ import type {
 import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { API_BASE } from "@shared/config";
 import { FRONTEND_ONLY } from "@shared/devMode";
+import { getStreamingHttpUrl } from "@shared/streamingOrigin";
+import {
+  trySaveAdTestResultOverWebSocket,
+  warmAdTestResultTransport,
+  type AdTestStageResultTransportPayload,
+} from "@features/ad-test/api/adTestResultTransport";
 
 function getAuthTokenOrThrow() {
   const token = localStorage.getItem(AUTH_TOKEN_KEY);
@@ -108,13 +114,17 @@ export async function startAdTestSession(
   }
 }
 
-export async function reportClick(payload: ClickReportPayload): Promise<void> {
+export async function reportClick(
+  payload: ClickReportPayload,
+  signal?: AbortSignal
+): Promise<void> {
   ensureBackendAvailable();
 
   const res = await fetch(`${API_BASE}/api/v1/ad-test/click`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...getAuthHeaders() },
     body: JSON.stringify(payload),
+    signal,
   });
 
   if (res.status === 401) {
@@ -176,18 +186,25 @@ export async function completeAdTestStage(
 }
 
 export async function saveAdTestStageResult(
-  payload: {
-    stage: TestStage;
-    track?: "trackA" | "trackB";
-    result: Record<string, unknown>;
-    sessionId?: string;
-  }
+  payload: AdTestStageResultTransportPayload
 ): Promise<void> {
   ensureBackendAvailable();
+  const token = getAuthTokenOrThrow();
+
+  try {
+    if (await trySaveAdTestResultOverWebSocket(token, payload)) {
+      return;
+    }
+  } catch (error) {
+    console.warn("[adTestApi] WebSocket save failed; retrying over HTTP.", error);
+  }
 
   const res = await fetch(`${API_BASE}/api/v1/ad-test/result`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify(payload),
   });
 
@@ -197,6 +214,14 @@ export async function saveAdTestStageResult(
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Failed to save ad test result: ${res.status} ${text}`);
+  }
+}
+
+export function warmAdTestStageResultTransport() {
+  if (FRONTEND_ONLY) return;
+  const token = localStorage.getItem(AUTH_TOKEN_KEY);
+  if (token) {
+    warmAdTestResultTransport(token);
   }
 }
 
@@ -236,7 +261,11 @@ export async function saveDrawingStageResult(
   });
 }
 
-export async function uploadAudio(audio: Blob, stage: TestStage): Promise<void> {
+export async function uploadAudio(
+  audio: Blob,
+  stage: TestStage,
+  signal?: AbortSignal
+): Promise<void> {
   ensureBackendAvailable();
 
   const formData = new FormData();
@@ -247,6 +276,7 @@ export async function uploadAudio(audio: Blob, stage: TestStage): Promise<void> 
     method: "POST",
     headers: { ...getAuthHeaders() },
     body: formData,
+    signal,
   });
 
   if (res.status === 401) {
@@ -268,6 +298,7 @@ export async function submitAdTestAudioInBackground(payload: {
   transcriptText?: string;
   transcriptSource?: "sauc_realtime";
   submissionMeta?: Record<string, unknown>;
+  signal?: AbortSignal;
   segmentMeta?: Array<{
     segmentIndex: number;
     segmentStartAt: number;
@@ -305,11 +336,15 @@ export async function submitAdTestAudioInBackground(payload: {
     formData.append("sessionId", payload.sessionId);
   }
 
-  const res = await fetch(`${API_BASE}/api/v1/ad-test/audio/stream`, {
+  const res = await fetch(
+    getStreamingHttpUrl(`${API_BASE}/api/v1/ad-test/audio/stream`),
+    {
     method: "POST",
     headers: { ...getAuthHeaders() },
     body: formData,
-  });
+    signal: payload.signal,
+    }
+  );
 
   if (res.status === 401) {
     throw new Error("Your session expired. Please log in again.");

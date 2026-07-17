@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   getAssessmentBankAssetUrl,
   saveDrawingStageResult,
+  warmAdTestStageResultTransport,
 } from "@features/ad-test/api/adTestApi";
 import SketchCanvas from "@features/ad-test/components/moca/SketchCanvas";
 import {
@@ -19,6 +20,7 @@ import type {
   TestStage,
 } from "@features/ad-test/types/adTest";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
+import { registerMocaNavigationDiscardHandler } from "@shared/audio/transientAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 import { getErrorMessage } from "@shared/errorUtils";
 
@@ -28,6 +30,9 @@ type MocaDrawingStageProps = {
   autoPlayAudioUrl: string;
   onAutoPlayHandled: () => void;
   onStageComplete: () => void;
+  onDrawingSaved?: (artifact: DrawingArtifactPayload) => void;
+  onNavigationBlockingChange?: (blocked: boolean) => void;
+  onMocaUnitChange?: (unitId: string) => void;
   disabled?: boolean;
 };
 
@@ -70,6 +75,9 @@ export default function MocaDrawingStage({
   autoPlayAudioUrl,
   onAutoPlayHandled,
   onStageComplete,
+  onDrawingSaved,
+  onNavigationBlockingChange,
+  onMocaUnitChange,
   disabled = false,
 }: MocaDrawingStageProps) {
   const task = useMemo<MocaDrawingTaskConfig | null>(() => getMocaDrawingTask(stage), [stage]);
@@ -85,6 +93,8 @@ export default function MocaDrawingStage({
   const cueTimersRef = useRef<number[]>([]);
   const retryTimerRef = useRef<number | null>(null);
   const retryCountRef = useRef(0);
+  const drawingActivityTokenRef = useRef(0);
+  const exportBackgroundRequestRef = useRef<AbortController | null>(null);
   const startPromptPlaybackRef = useRef<(target: string, clearAutoPlay?: boolean) => (() => void) | void>(
     () => {}
   );
@@ -94,6 +104,10 @@ export default function MocaDrawingStage({
     notifyAudioAutoplayBlocked,
   } = useCompatibility();
 
+  useEffect(() => {
+    onMocaUnitChange?.(`${stage}-drawing`);
+  }, [onMocaUnitChange, stage]);
+
   function resetPromptCues() {
     cueTimersRef.current.forEach((id) => window.clearTimeout(id));
     cueTimersRef.current = [];
@@ -101,13 +115,15 @@ export default function MocaDrawingStage({
     setShowExampleFlash(false);
   }
 
-  function schedulePromptCues() {
+  function schedulePromptCues(activityToken: number) {
     if (stage === 1) {
       cueTimersRef.current = TRAIL_FLASH_TIMELINE.flatMap((cue) => {
         const startId = window.setTimeout(() => {
+          if (drawingActivityTokenRef.current !== activityToken) return;
           setActiveTrailCueId(cue.id);
         }, cue.startMs);
         const stopId = window.setTimeout(() => {
+          if (drawingActivityTokenRef.current !== activityToken) return;
           setActiveTrailCueId((current) => (current === cue.id ? null : current));
         }, cue.startMs + cue.durationMs);
         return [startId, stopId];
@@ -115,9 +131,11 @@ export default function MocaDrawingStage({
     }
     if (stage === 2) {
       const flashId = window.setTimeout(() => {
+        if (drawingActivityTokenRef.current !== activityToken) return;
         setShowExampleFlash(true);
       }, 600);
       const stopId = window.setTimeout(() => {
+        if (drawingActivityTokenRef.current !== activityToken) return;
         setShowExampleFlash(false);
       }, 2600);
       cueTimersRef.current.push(flashId, stopId);
@@ -125,12 +143,14 @@ export default function MocaDrawingStage({
   }
 
   function startPromptPlayback(target: string, clearAutoPlay = false) {
+    const activityToken = drawingActivityTokenRef.current;
     resetPromptCues();
     return playExclusiveAudioUrl(target, {
       unlockAudio,
       stopOnDispose: false,
       onStarted: () => {
-        schedulePromptCues();
+        if (drawingActivityTokenRef.current !== activityToken) return;
+        schedulePromptCues(activityToken);
         dismissAudioAutoplayBlocked();
         retryCountRef.current = 0;
         if (retryTimerRef.current != null) {
@@ -142,6 +162,7 @@ export default function MocaDrawingStage({
         }
       },
       onError: () => {
+        if (drawingActivityTokenRef.current !== activityToken) return;
         notifyAudioAutoplayBlocked();
         if (retryCountRef.current < 2) {
           retryCountRef.current += 1;
@@ -149,6 +170,7 @@ export default function MocaDrawingStage({
             window.clearTimeout(retryTimerRef.current);
           }
           retryTimerRef.current = window.setTimeout(() => {
+            if (drawingActivityTokenRef.current !== activityToken) return;
             const latest = lastPromptAudioUrlRef.current.trim();
             if (!latest) return;
             void startPromptPlaybackRef.current(latest, clearAutoPlay);
@@ -188,12 +210,33 @@ export default function MocaDrawingStage({
 
   useEffect(() => {
     return () => {
+      drawingActivityTokenRef.current += 1;
       if (retryTimerRef.current != null) {
         window.clearTimeout(retryTimerRef.current);
         retryTimerRef.current = null;
       }
       resetPromptCues();
     };
+  }, []);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() => {
+      drawingActivityTokenRef.current += 1;
+      exportBackgroundRequestRef.current?.abort();
+      exportBackgroundRequestRef.current = null;
+      if (retryTimerRef.current != null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      retryCountRef.current = 0;
+      lastPromptAudioUrlRef.current = "";
+      resetPromptCues();
+    });
+  }, []);
+
+  useEffect(() => {
+    warmAdTestStageResultTransport();
   }, []);
 
   const resolvedTask = task;
@@ -276,6 +319,9 @@ export default function MocaDrawingStage({
     }
 
     const controller = new AbortController();
+    const activityToken = drawingActivityTokenRef.current;
+    exportBackgroundRequestRef.current?.abort();
+    exportBackgroundRequestRef.current = controller;
     let disposed = false;
 
     setExportBackgroundImageUrl("");
@@ -289,7 +335,12 @@ export default function MocaDrawingStage({
         }
         const blob = await response.blob();
         const dataUrl = await readBlobAsDataUrl(blob);
-        if (disposed) return;
+        if (
+          disposed ||
+          drawingActivityTokenRef.current !== activityToken
+        ) {
+          return;
+        }
         setExportBackgroundImageUrl(dataUrl);
         setErrorMessage((current) =>
           current === "Failed to prepare the drawing background for export. Refresh and try again."
@@ -302,7 +353,13 @@ export default function MocaDrawingStage({
         setExportBackgroundImageUrl("");
         setErrorMessage("Failed to prepare the drawing background for export. Refresh and try again.");
       } finally {
-        if (!disposed) {
+        if (exportBackgroundRequestRef.current === controller) {
+          exportBackgroundRequestRef.current = null;
+        }
+        if (
+          !disposed &&
+          drawingActivityTokenRef.current === activityToken
+        ) {
           setIsPreparingExportBackground(false);
         }
       }
@@ -311,6 +368,9 @@ export default function MocaDrawingStage({
     return () => {
       disposed = true;
       controller.abort();
+      if (exportBackgroundRequestRef.current === controller) {
+        exportBackgroundRequestRef.current = null;
+      }
     };
   }, [assetUrl, needsEmbeddedBackground]);
 
@@ -329,6 +389,7 @@ export default function MocaDrawingStage({
   async function handleSaveAndContinue() {
     if (!artifact || disabled || isSaving) return;
     setIsSaving(true);
+    onNavigationBlockingChange?.(true);
     setErrorMessage("");
     try {
       await saveDrawingStageResult({
@@ -340,11 +401,13 @@ export default function MocaDrawingStage({
         promptText: taskForRender.promptText,
         drawing: artifact,
       });
+      onDrawingSaved?.(artifact);
       onStageComplete();
     } catch (error: unknown) {
       setErrorMessage(getErrorMessage(error, "保存作答失败，请稍后重试。"));
     } finally {
       setIsSaving(false);
+      onNavigationBlockingChange?.(false);
     }
   }
 
@@ -364,6 +427,25 @@ export default function MocaDrawingStage({
           ) : null}
 
           <div className="moca-drawing-board">
+            <footer className="moca-task-footer moca-drawing-submit-row">
+              <div className="moca-task-actions">
+                <button
+                  type="button"
+                  className="moca-task-submit"
+                  onClick={() => void handleSaveAndContinue()}
+                  disabled={
+                    disabled ||
+                    isSaving ||
+                    !artifact ||
+                    isPreparingExportBackground ||
+                    (needsEmbeddedBackground && !exportBackgroundImageUrl)
+                  }
+                >
+                  {isSaving ? "保存中..." : stage === 3 ? "提交并完成本轮" : "保存并进入下一题"}
+                </button>
+              </div>
+            </footer>
+
             <SketchCanvas
               width={resolvedTask.canvasWidth}
               height={resolvedTask.canvasHeight}
@@ -385,25 +467,6 @@ export default function MocaDrawingStage({
         </div>
 
         {errorMessage ? <div className="moca-task-error">{errorMessage}</div> : null}
-
-        <footer className="moca-task-footer">
-          <div className="moca-task-actions">
-            <button
-              type="button"
-              className="moca-task-submit"
-              onClick={() => void handleSaveAndContinue()}
-              disabled={
-                disabled ||
-                isSaving ||
-                !artifact ||
-                isPreparingExportBackground ||
-                (needsEmbeddedBackground && !exportBackgroundImageUrl)
-              }
-            >
-              {isSaving ? "保存中..." : stage === 3 ? "提交并完成本轮" : "保存并进入下一题"}
-            </button>
-          </div>
-        </footer>
       </div>
     </section>
   );

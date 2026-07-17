@@ -23,8 +23,49 @@ test("stage 8 commits stable interim ASR deltas and drains them before submissio
   assert.match(hookSource, /const STABLE_TRANSCRIPT_DELAY_MS = 700;/);
   assert.match(hookSource, /scheduleStableTranscript\(trimmed, isFinal\);/);
   assert.match(hookSource, /if \(!response\.ok\) \{\s*throw new Error\(`Stage 8 segment failed:/);
-  assert.match(
-    hookSource,
-    /await flushStableTranscriptQueue\(\);\s*await stopDualRecorders\(stopReason\);\s*await flushSegments\(\);\s*await finishRecording\(\);/
+  const submitEarly = hookSource.indexOf("const submitEarly = useCallback");
+  const initialGuard = hookSource.indexOf(
+    "if (!isRunActive(runToken)) return;",
+    submitEarly
   );
+  const submittingState = hookSource.indexOf('setPhase("submitting");', initialGuard);
+  const flushStable = hookSource.indexOf(
+    "await flushStableTranscriptQueue();",
+    submittingState
+  );
+  const afterStableGuard = hookSource.indexOf(
+    "if (!isRunActive(runToken)) return;",
+    flushStable
+  );
+  const stopRecorders = hookSource.indexOf(
+    "await stopDualRecorders(stopReason);",
+    afterStableGuard
+  );
+  const afterStopGuard = hookSource.indexOf(
+    "if (!isRunActive(runToken)) return;",
+    stopRecorders
+  );
+  const flushSegments = hookSource.indexOf(
+    "await flushSegments(runToken);",
+    afterStopGuard
+  );
+  const afterFlushGuard = hookSource.indexOf(
+    "if (!isRunActive(runToken)) return;",
+    flushSegments
+  );
+  const finishRecording = hookSource.indexOf(
+    "await finishRecording();",
+    afterFlushGuard
+  );
+
+  assert.ok(submitEarly >= 0);
+  assert.ok(initialGuard > submitEarly);
+  assert.ok(submittingState > initialGuard);
+  assert.ok(flushStable > submittingState);
+  assert.ok(afterStableGuard > flushStable);
+  assert.ok(stopRecorders > afterStableGuard);
+  assert.ok(afterStopGuard > stopRecorders);
+  assert.ok(flushSegments > afterStopGuard);
+  assert.ok(afterFlushGuard > flushSegments);
+  assert.ok(finishRecording > afterFlushGuard);
 });

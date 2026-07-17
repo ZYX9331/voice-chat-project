@@ -7,9 +7,9 @@ SSE-backed vegetable recognition pipeline:
 """
 import asyncio
 import json
+import time
 import uuid
-from fastapi import APIRouter, Query, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Header, HTTPException, Query
 from sse_starlette.sse import EventSourceResponse
 from app.features.ad_test.fluency_service import (
     apply_batch_result,
@@ -24,6 +24,8 @@ from app.features.ad_test.fluency_service import (
 )
 
 router = APIRouter(prefix="/api/v1/ad-test/fluency", tags=["fluency"])
+_sse_tickets: dict[str, tuple[str, float]] = {}
+_SSE_TICKET_TTL_SECONDS = 300
 
 
 async def _require_user(token: str):
@@ -38,19 +40,53 @@ async def _require_user(token: str):
     return user
 
 
+async def _require_request_user(token: str | None, authorization: str | None):
+    header_value = authorization if isinstance(authorization, str) else ""
+    header_token = header_value.removeprefix("Bearer ").strip()
+    return await _require_user(header_token or (token or ""))
+
+
+def issue_sse_ticket(user_id: str) -> tuple[str, int]:
+    now = time.monotonic()
+    for ticket, (_, expires_at) in list(_sse_tickets.items()):
+        if expires_at <= now:
+            _sse_tickets.pop(ticket, None)
+    ticket = uuid.uuid4().hex
+    _sse_tickets[ticket] = (user_id, now + _SSE_TICKET_TTL_SECONDS)
+    return ticket, _SSE_TICKET_TTL_SECONDS
+
+
+def resolve_sse_ticket(ticket: str) -> str | None:
+    record = _sse_tickets.get(ticket)
+    if not record:
+        return None
+    user_id, expires_at = record
+    if expires_at <= time.monotonic():
+        _sse_tickets.pop(ticket, None)
+        return None
+    return user_id
+
+
 @router.post("/init")
-async def initialize_fluency(token: str = Query(...)):
+async def initialize_fluency(
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
     """Start a fresh Stage 8 runtime for the current assessment attempt."""
-    user = await _require_user(token)
+    user = await _require_request_user(token, authorization)
     sid = user.get("id", "anonymous")
     fluency_sessions[sid] = create_fluency_session()
     return {"ok": True}
 
 
 @router.post("/segment")
-async def receive_segment(token: str = Query(...), payload: dict = None):
+async def receive_segment(
+    payload: dict | None = None,
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
     """Receive one ASR segment from the frontend."""
-    user = await _require_user(token)
+    user = await _require_request_user(token, authorization)
     sid = user.get("id", "anonymous")
     session = fluency_sessions.setdefault(sid, create_fluency_session())
     if session["finalize_requested"]:
@@ -71,9 +107,12 @@ async def receive_segment(token: str = Query(...), payload: dict = None):
 
 
 @router.post("/flush")
-async def flush_segments(token: str = Query(...)):
+async def flush_segments(
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
     """60s done — flush remaining buffer."""
-    user = await _require_user(token)
+    user = await _require_request_user(token, authorization)
     sid = user.get("id", "anonymous")
     session = fluency_sessions.get(sid)
     if not session:
@@ -89,10 +128,15 @@ async def flush_segments(token: str = Query(...)):
 
 
 @router.get("/stream")
-async def fluency_sse(token: str = Query(...)):
+async def fluency_sse(
+    ticket: str | None = Query(default=None),
+    token: str | None = Query(default=None),
+):
     """SSE stream — frontend connects to receive play_audio/stop_llm/task_complete."""
-    user = await _require_user(token)
-    sid = user.get("id", "anonymous")
+    sid = resolve_sse_ticket(ticket) if ticket else None
+    if not sid:
+        user = await _require_user(token or "")
+        sid = user.get("id", "anonymous")
 
     async def events():
         q: asyncio.Queue = asyncio.Queue()
@@ -107,6 +151,13 @@ async def fluency_sse(token: str = Query(...)):
             _sse_queues.pop(sid, None)
 
     return EventSourceResponse(events())
+
+
+@router.post("/stream-ticket")
+async def issue_fluency_stream_ticket(authorization: str = Header(default="")):
+    user = await _require_user(authorization.removeprefix("Bearer ").strip())
+    ticket, expires_in = issue_sse_ticket(str(user.get("id") or "anonymous"))
+    return {"ticket": ticket, "expiresIn": expires_in}
 
 
 async def _trigger_llm_batch(sid: str, session: FluencySession):

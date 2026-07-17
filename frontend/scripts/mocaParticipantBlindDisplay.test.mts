@@ -37,6 +37,17 @@ test("MoCA frame keeps one configurable title inside a unified content card", ()
   assert.doesNotMatch(stageFrame, /当前题目/);
 });
 
+test("drawing stages place the submit action above the drawing toolbar", () => {
+  const submitRowIndex = drawingStage.indexOf(
+    'className="moca-task-footer moca-drawing-submit-row"'
+  );
+  const canvasIndex = drawingStage.indexOf("<SketchCanvas");
+
+  assert.ok(submitRowIndex >= 0);
+  assert.ok(canvasIndex > submitRowIndex);
+  assert.match(styles, /\.moca-drawing-submit-row\s*\{[\s\S]*margin:\s*0 0 clamp/);
+});
+
 test("stages 5 and 7 through 11 use the accessible prompt guide without filler cards", () => {
   assert.match(promptGuideCard, /正在播放指导语/);
   assert.match(promptGuideCard, /请开始作答/);

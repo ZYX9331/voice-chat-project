@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
 import MocaLateStageOperatorFeedback from "@features/ad-test/components/moca/MocaLateStageOperatorFeedback";
@@ -6,6 +6,7 @@ import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGui
 import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
 import { useRealtimeAsrRecorderBridge } from "@features/ad-test/hooks/useRealtimeAsrRecorderBridge";
 import { useSseDrivenMocaStage } from "@features/ad-test/hooks/useSseDrivenMocaStage";
+import { mapStage10PayloadToMocaUnitId } from "@features/ad-test/components/moca/mocaRuntimeUnitMapping";
 import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types/adTest";
 import type { LlmDialogueEntryInput } from "@features/ad-test/types/llmDialogue";
 
@@ -21,6 +22,7 @@ type Props = {
   onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
   disabled?: boolean;
   onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
+  onMocaUnitChange?: (unitId: string) => void;
 };
 
 function readString(payload: Record<string, unknown>, key: string) {
@@ -54,7 +56,12 @@ export default function MocaRecallStage({
   onRecordingStateChange,
   disabled = false,
   onLlmDialogueEntry,
+  onMocaUnitChange,
 }: Props) {
+  useEffect(() => {
+    onMocaUnitChange?.("10-free_recall");
+  }, [onMocaUnitChange]);
+
   const [isFreeRecallListening, setIsFreeRecallListening] = useState(false);
   const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
 
@@ -91,9 +98,13 @@ export default function MocaRecallStage({
     transcriptUnavailableText: "转写结果暂不可用",
     shouldRecordUntilManualStop: (payload) => readRecallPhase(payload) === "free_recall",
     onStartRecording: (payload) => {
+      const unitId = mapStage10PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
       setIsFreeRecallListening(readRecallPhase(payload) === "free_recall");
     },
     onPlayAudio: (payload) => {
+      const unitId = mapStage10PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
       setIsFreeRecallListening(false);
       onLlmDialogueEntry?.({ stage: 10, speaker: "examiner", content: getPromptText(payload) });
     },

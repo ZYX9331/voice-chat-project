@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Any
+from typing import Any, Literal
 
 
 class TextChatRequest(BaseModel):
@@ -10,6 +10,22 @@ class TextChatRequest(BaseModel):
     stage: int | None = None
     assistantMessageId: str | None = None
     ttsEnabled: bool | None = True
+
+
+class TextChatWebSocketStart(BaseModel):
+    type: Literal["start"] = "start"
+    token: str
+    payload: TextChatRequest
+
+
+class AudioStreamWebSocketStart(BaseModel):
+    type: Literal["start"] = "start"
+    token: str
+
+
+class AdTestResultWebSocketStart(BaseModel):
+    type: Literal["start"] = "start"
+    token: str
 
 
 class TtsFullRequest(BaseModel):

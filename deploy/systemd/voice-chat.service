@@ -1,0 +1,17 @@
+[Unit]
+Description=Voice Chat FastAPI
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+UMask=0077
+WorkingDirectory=/home/ubuntu/voice-chat-project/backend
+Environment=HOME=/home/ubuntu
+ExecStart=/home/ubuntu/voice-chat-project/backend/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

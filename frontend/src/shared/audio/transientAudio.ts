@@ -1,8 +1,11 @@
 import { stopExclusiveAudioPlayback } from "@shared/audio/exclusiveAudio";
+import { stopBrowserTtsPlayback } from "@shared/audio/browserTts";
+import { createMocaNavigationDiscardRegistry } from "@shared/audio/mocaNavigationDiscard";
 
 const STOP_TRANSIENT_AUDIO_EVENT = "codex:stop-transient-audio";
 const transitionHandlers = new Set<() => Promise<void> | void>();
 const debugPauseHandlers = new Set<() => Promise<void> | void>();
+const mocaNavigationDiscardRegistry = createMocaNavigationDiscardRegistry();
 
 export function stopTransientAudioPlayback() {
   stopExclusiveAudioPlayback();
@@ -56,4 +59,18 @@ export function subscribeDebugPauseRecording(handler: () => Promise<void> | void
   return () => {
     debugPauseHandlers.delete(handler);
   };
+}
+
+export function registerMocaNavigationDiscardHandler(
+  handler: () => Promise<void> | void
+) {
+  if (!import.meta.env.DEV) return () => {};
+  return mocaNavigationDiscardRegistry.register(handler);
+}
+
+export async function discardMocaActivityBeforeNavigation() {
+  if (!import.meta.env.DEV) return;
+  stopBrowserTtsPlayback();
+  stopTransientAudioPlayback();
+  await mocaNavigationDiscardRegistry.discard();
 }

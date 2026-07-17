@@ -27,7 +27,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8001 --env-file .env --re
 
 ## 生产 API
 
-前端始终使用相对 URL，同源请求由 `functions/[[path]].ts` 转发。Cloudflare Pages 的 `BACKEND_ORIGIN` 必须作为 Secret 配置为当前可达的 HTTPS 后端入口。不得使用前端环境变量覆盖 API 地址，也不得把裸 IP、ngrok 或临时 Tunnel 地址写入前端代码或文档。
+Cloudflare Pages 只托管 `dist/` 静态文件。生产构建从 `.env.production` 读取腾讯云 HTTPS API、WebSocket 和 SSE 地址，所有业务请求由浏览器直连腾讯云 Nginx 443；项目不包含 Pages Function，也不依赖 `BACKEND_ORIGIN`、ngrok 或临时 Tunnel。本地开发保持 `VITE_API_BASE` 为空，继续使用 Vite 代理。
 
 ## Expanding the ESLint configuration
 

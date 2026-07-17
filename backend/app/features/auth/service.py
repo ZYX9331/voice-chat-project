@@ -4,6 +4,7 @@ import hmac
 import json
 import time
 
+from app.core.config import APP_ENV
 from app.features.auth.storage import (
     add_user,
     find_user_by_id,
@@ -24,6 +25,19 @@ _MIN_USERNAME_LEN = 3
 _MIN_PASSWORD_LEN = 6
 _MAX_PASSWORD_LEN = 128
 _PUBLIC_REGISTER_ROLES = {"user", "clinician"}
+_PRODUCTION_DISABLED_USERNAMES = {"demo1", "demo2"}
+
+
+def _is_disabled(user: dict | None) -> bool:
+    if not user:
+        return False
+    if user.get("disabled"):
+        return True
+    username = normalize_username(str(user.get("username") or ""))
+    return (
+        APP_ENV not in {"development", "test"}
+        and username in _PRODUCTION_DISABLED_USERNAMES
+    )
 
 
 def _b64encode(data: bytes) -> str:
@@ -81,7 +95,7 @@ def parse_token(token: str) -> str | None:
 
 def authenticate_user(username: str, password: str) -> dict | None:
     user = find_user_by_username(normalize_username(username))
-    if not user:
+    if not user or _is_disabled(user):
         return None
     stored_hash = str(user.get("passwordHash") or "")
     if user.get("passwordAlgorithm") == "argon2id":
@@ -158,7 +172,8 @@ def get_user_from_token(token: str) -> dict | None:
     user_id = parse_token(token)
     if not user_id:
         return None
-    return find_user_by_id(user_id)
+    user = find_user_by_id(user_id)
+    return None if _is_disabled(user) else user
 
 
 def extract_bearer_token(authorization: str | None) -> str | None:

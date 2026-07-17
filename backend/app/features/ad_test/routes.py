@@ -15,8 +15,10 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.core.config import AD_TEST_PATIENTS_DIR, ASSESSMENT_BANKS_DIR, BASE_DIR, DATA_DIR
 from app.core.models import (
     AdTestClickRequest,
+    AdTestResultWebSocketStart,
     AdTestStageCompleteRequest,
     AdTestStageResultRequest,
+    AudioStreamWebSocketStart,
     StartAdTestSessionRequest,
 )
 from app.core.storage import load_audio_registry, save_audio_registry
@@ -71,7 +73,11 @@ from app.features.audio.service import (
     sauc_submit_and_query_streaming,
     safe_storage_name,
 )
-from app.features.auth.service import get_user_from_authorization, is_admin
+from app.features.auth.service import (
+    get_user_from_authorization,
+    get_user_from_token,
+    is_admin,
+)
 from app.features.chat.service import (
     build_chat_messages,
     iter_ark_stream,
@@ -88,6 +94,16 @@ from app.features.research.asset_service import ingest_audio_research_asset
 
 def get_router(store_lock):
     router = APIRouter()
+
+    async def persist_stage_result(user: dict, payload: AdTestStageResultRequest):
+        async with store_lock:
+            return record_ad_test_stage_result(
+                user.get("id"),
+                payload.stage,
+                payload.track,
+                payload.result,
+                session_id=payload.sessionId,
+            )
     ad_test_exports_dir = DATA_DIR / "ad_test_exports"
     ad_test_exports_dir.mkdir(parents=True, exist_ok=True)
 
@@ -564,19 +580,100 @@ def get_router(store_lock):
     ):
         user = require_ad_test_operator(authorization)
         try:
-            async with store_lock:
-                session = record_ad_test_stage_result(
-                    user.get("id"),
-                    payload.stage,
-                    payload.track,
-                    payload.result,
-                    session_id=payload.sessionId,
-                )
+            session = await persist_stage_result(user, payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         if not session:
             raise HTTPException(status_code=404, detail="ad test session not found")
-        return {"ok": True, **session}
+        return {
+            "ok": True,
+            "sessionId": session.get("id"),
+            "stage": payload.stage,
+        }
+
+    @router.websocket("/api/v1/ad-test/result/ws")
+    async def record_stage_result_ws(websocket: WebSocket):
+        await websocket.accept()
+
+        try:
+            try:
+                message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+                start = AdTestResultWebSocketStart.model_validate(message)
+            except Exception:
+                await websocket.send_json(
+                    {"type": "error", "message": "invalid WebSocket start message"}
+                )
+                await websocket.close(code=4000, reason="invalid start message")
+                return
+
+            user = get_user_from_token(start.token)
+            if not user or get_ad_test_role(user) not in {"user", "clinician", "admin"}:
+                await websocket.send_json({"type": "error", "message": "invalid token"})
+                await websocket.close(code=4001, reason="unauthorized")
+                return
+
+            await websocket.send_json({"type": "ready"})
+
+            while True:
+                message = await websocket.receive_json()
+                message_type = message.get("type")
+                if message_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+                    continue
+
+                request_id = str(message.get("requestId") or "")
+                if message_type != "save" or not request_id:
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "requestId": request_id,
+                            "message": "invalid save message",
+                        }
+                    )
+                    continue
+
+                try:
+                    payload = AdTestStageResultRequest.model_validate(message.get("payload"))
+                    session = await persist_stage_result(user, payload)
+                except ValueError as exc:
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "requestId": request_id,
+                            "message": str(exc),
+                        }
+                    )
+                    continue
+                except Exception:
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "requestId": request_id,
+                            "message": "failed to save ad test result",
+                        }
+                    )
+                    continue
+
+                if not session:
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "requestId": request_id,
+                            "message": "ad test session not found",
+                        }
+                    )
+                    continue
+
+                await websocket.send_json(
+                    {
+                        "type": "saved",
+                        "requestId": request_id,
+                        "sessionId": session.get("id"),
+                        "stage": payload.stage,
+                    }
+                )
+        except WebSocketDisconnect:
+            return
 
     @router.post("/api/v1/ad-test/click")
     async def report_click(
@@ -1053,19 +1150,25 @@ def get_router(store_lock):
     async def stream_audio_ws(
         websocket: WebSocket,
         stage: int = 6,
-        token: str = "",
     ):
         """实时流式 ASR WebSocket: 前端发送 PCM 二进制帧, 返回识别文本 JSON。"""
-        # 必须先 accept 再验证——否则 close() 在 accept 前调用会导致 HTTP 403
         await websocket.accept()
 
-        if not token:
-            await websocket.close(code=4001, reason="missing auth token")
+        try:
+            message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+            start = AudioStreamWebSocketStart.model_validate(message)
+        except WebSocketDisconnect:
+            return
+        except Exception:
+            await websocket.send_json(
+                {"type": "error", "message": "invalid WebSocket start message"}
+            )
+            await websocket.close(code=4000, reason="invalid start message")
             return
 
-        from app.features.auth.service import get_user_from_token
-        user = get_user_from_token(token)
+        user = get_user_from_token(start.token)
         if not user:
+            await websocket.send_json({"type": "error", "message": "invalid token"})
             await websocket.close(code=4001, reason="unauthorized")
             return
 

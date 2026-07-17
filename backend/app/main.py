@@ -31,6 +31,7 @@ extra_origins = [o.strip() for o in ALLOW_ORIGINS.split(",") if o.strip()] if AL
 allow_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:5173",
+    "https://voxsense.pages.dev",
     *extra_origins,
 ]
 
@@ -38,9 +39,11 @@ allow_origins = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
+    allow_origin_regex=r"https://(?:[a-z0-9-]+\.)?voxsense\.pages\.dev",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Accept-Ranges", "Content-Disposition", "Content-Range"],
 )
 
 # 全局异步锁，用于保护对磁盘/共享存储（例如 data/ 下的 json）并发访问

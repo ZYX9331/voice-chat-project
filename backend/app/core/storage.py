@@ -83,7 +83,7 @@ def save_store(data: dict):
 def save_ad_test_store(data: dict):
     tmp_path = AD_TEST_STORE_FILE.with_suffix(".tmp")
     tmp_path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8"
     )
     tmp_path.replace(AD_TEST_STORE_FILE)
 

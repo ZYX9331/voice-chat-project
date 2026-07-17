@@ -6,6 +6,7 @@ import {
   unregisterRecorderAudioContext,
 } from "@shared/audio/exclusiveAudio";
 import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
+import { getStreamingWebSocketCandidateUrls } from "@shared/streamingOrigin";
 
 // ---- Types ----
 
@@ -55,6 +56,7 @@ export type UseStreamAsrReturn = {
 const PCM_SAMPLE_RATE = 16000;
 const CHUNK_MS = 200;
 const SAMPLES_PER_CHUNK = Math.round((PCM_SAMPLE_RATE * CHUNK_MS) / 1000);
+const STREAM_WS_CONNECT_TIMEOUT_MS = 8_000;
 const DEBUG_STREAM_ASR = false;
 
 function debugStreamAsrLog(...args: unknown[]) {
@@ -140,6 +142,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
   const streamRef = useRef<MediaStream | null>(null);
   const chunkBufRef = useRef<Float32Array>(new Float32Array(0));
   const genRef = useRef(0);
+  const connectTimerRef = useRef<number | null>(null);
   const stopTimerRef = useRef<number | null>(null);
   const latestTextRef = useRef("");
   const stopResultRef = useRef<Promise<string> | null>(null);
@@ -154,6 +157,10 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
   }, []);
 
   const cleanup = useCallback(() => {
+    if (connectTimerRef.current !== null) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
     if (stopTimerRef.current !== null) {
       window.clearTimeout(stopTimerRef.current);
       stopTimerRef.current = null;
@@ -195,8 +202,14 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
 
     try {
       const wsToken = token ?? localStorage.getItem(AUTH_TOKEN_KEY) ?? "";
-      const wsUrl = `${window.location.origin.replace("http", "ws")}/api/v1/ad-test/audio/stream-ws?stage=${stage}&token=${encodeURIComponent(wsToken)}`;
-      setDebug((prev) => ({ ...prev, wsUrl, hasToken: Boolean(wsToken) }));
+      const wsUrls = getStreamingWebSocketCandidateUrls(
+        `/api/v1/ad-test/audio/stream-ws?stage=${stage}`
+      );
+      setDebug((prev) => ({
+        ...prev,
+        wsUrl: wsUrls[0],
+        hasToken: Boolean(wsToken),
+      }));
 
       const stream = overrideStream ?? inputStream ?? (await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -229,12 +242,17 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
       processorRef.current = processor;
       chunkBufRef.current = new Float32Array(0);
 
-      const ws = new WebSocket(wsUrl);
+      let candidateIndex = 0;
+      let hasOpened = false;
+      let ws = new WebSocket(wsUrls[candidateIndex]);
       wsRef.current = ws;
       ws.binaryType = "arraybuffer";
 
-      ws.onopen = () => {
+      const handleOpen = () => {
         if (gen !== genRef.current) return;
+        clearWebSocketConnectTimer();
+        hasOpened = true;
+        ws.send(JSON.stringify({ type: "start", token: wsToken }));
         debugStreamAsrLog("[useStreamAsr] WS open, ctx.state:", audioCtx.state);
         audioCtx.resume().then(() => {
           if (gen !== genRef.current) return;
@@ -255,8 +273,9 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
         });
         setStatus("recording");
       };
+      ws.onopen = handleOpen;
 
-      ws.onmessage = (ev) => {
+      const handleMessage = (ev: MessageEvent) => {
         if (gen !== genRef.current) return;
         try {
           const msg = JSON.parse(ev.data as string);
@@ -278,13 +297,20 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
           }
         } catch { /* ignore parse errors */ }
       };
+      ws.onmessage = handleMessage;
 
-      ws.onerror = () => {
+      const handleError = () => {
+        clearWebSocketConnectTimer();
+        if (!hasOpened && connectNextWebSocket()) return;
         console.error("[useStreamAsr] websocket error");
         setError("WebSocket 连接失败");
       };
-      ws.onclose = (ev) => {
+      ws.onerror = handleError;
+
+      const handleClose = (ev: CloseEvent) => {
         if (gen !== genRef.current) return;
+        clearWebSocketConnectTimer();
+        if (!hasOpened && connectNextWebSocket()) return;
         debugStreamAsrWarn("[useStreamAsr] websocket closed", {
           code: ev.code,
           reason: ev.reason,
@@ -295,6 +321,54 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
         cleanup();
         setStatus("idle");
       };
+      ws.onclose = handleClose;
+
+      function connectNextWebSocket() {
+        if (
+          gen !== genRef.current ||
+          candidateIndex + 1 >= wsUrls.length
+        ) {
+          return false;
+        }
+        const failedSocket = ws;
+        failedSocket.onopen = null;
+        failedSocket.onmessage = null;
+        failedSocket.onerror = null;
+        failedSocket.onclose = null;
+        failedSocket.close();
+
+        candidateIndex += 1;
+        hasOpened = false;
+        ws = new WebSocket(wsUrls[candidateIndex]);
+        wsRef.current = ws;
+        ws.binaryType = "arraybuffer";
+        ws.onopen = handleOpen;
+        ws.onmessage = handleMessage;
+        ws.onerror = handleError;
+        ws.onclose = handleClose;
+        setDebug((prev) => ({ ...prev, wsUrl: wsUrls[candidateIndex] }));
+        armWebSocketConnectTimer();
+        return true;
+      }
+
+      function clearWebSocketConnectTimer() {
+        if (connectTimerRef.current === null) return;
+        window.clearTimeout(connectTimerRef.current);
+        connectTimerRef.current = null;
+      }
+
+      function armWebSocketConnectTimer() {
+        clearWebSocketConnectTimer();
+        connectTimerRef.current = window.setTimeout(() => {
+          connectTimerRef.current = null;
+          if (gen !== genRef.current || hasOpened) return;
+          if (connectNextWebSocket()) return;
+          setError("WebSocket 连接超时");
+          ws.close();
+        }, STREAM_WS_CONNECT_TIMEOUT_MS);
+      }
+
+      armWebSocketConnectTimer();
 
       let procCallCount = 0;
       const procLogEvery = 20;
@@ -381,6 +455,7 @@ export function useStreamAsr(options: UseStreamAsrOptions): UseStreamAsrReturn {
   }, [cleanup]);
 
   const abort = useCallback(() => {
+    genRef.current += 1;
     if (stopTimerRef.current !== null) {
       window.clearTimeout(stopTimerRef.current);
       stopTimerRef.current = null;

@@ -11,6 +11,10 @@ import {
 import AdTestContainer from "@features/ad-test/components/AdTestContainer";
 import MocaCompletionStage from "@features/ad-test/components/moca/MocaCompletionStage";
 import MocaLlmDialogueDrawer from "@features/ad-test/components/moca/MocaLlmDialogueDrawer";
+import MocaLocalKeyboardNavigationBoundary, {
+  type MocaLocalNavigationRenderContext,
+} from "@features/ad-test/components/moca/MocaLocalKeyboardNavigationBoundary";
+import { abortMocaNavigationRequests } from "@features/ad-test/components/moca/mocaLocalNavigation";
 import { getStageAudioAssetNames } from "@features/ad-test/components/moca/mocaStageConfig";
 import {
   MOCA_FIXED_STAGE_AUDIO as MOCA_FIXED_STAGE_AUDIO_RUNTIME,
@@ -44,6 +48,7 @@ import Topbar from "@features/chat/components/Topbar";
 import PromptEditor from "@features/chat/components/PromptEditor";
 import AdminSessionsDrawer from "@features/admin/components/AdminSessionsDrawer";
 import {
+  discardMocaActivityBeforeNavigation,
   requestDebugPauseRecording,
   settleTransientAudioBeforeTransition,
 } from "@shared/audio/transientAudio";
@@ -420,6 +425,15 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const debugSkipTargetStageRef = useRef<number | null>(null);
   const stageSuccessfulAudioCountRef = useRef<Record<number, number>>({});
   const stageTimerRef = useRef<number | null>(null);
+  const stageIntroTimerRef = useRef<number | null>(null);
+  const deferredAdvanceTimerRef = useRef<number | null>(null);
+  const stageActivityGenerationRef = useRef(0);
+  const pendingAudioActivityRef = useRef<number | null>(null);
+  const routeLeavingRef = useRef(false);
+  const mocaLocalSelectionActiveRef = useRef(false);
+  const backgroundSubmitControllersRef = useRef(
+    new Set<AbortController>()
+  );
   const [isStageRecording, setIsStageRecording] = useState(false);
   const [waitingStageAdvanceByTimeout, setWaitingStageAdvanceByTimeout] = useState(false);
   const stageDialogScopeRef = useRef("");
@@ -583,6 +597,66 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setAutoPlayAudioUrl("");
   }, [setAutoPlayAudioUrl]);
 
+  const clearMocaPageTimers = useCallback(() => {
+    if (stageTimerRef.current != null) {
+      window.clearTimeout(stageTimerRef.current);
+      stageTimerRef.current = null;
+    }
+    if (stageIntroTimerRef.current != null) {
+      window.clearTimeout(stageIntroTimerRef.current);
+      stageIntroTimerRef.current = null;
+    }
+    if (deferredAdvanceTimerRef.current != null) {
+      window.clearTimeout(deferredAdvanceTimerRef.current);
+      deferredAdvanceTimerRef.current = null;
+    }
+  }, []);
+
+  const handleMocaBeforeNavigate = useCallback(async () => {
+    if (!import.meta.env.DEV) return;
+
+    stageTransitionLockRef.current = true;
+    stageActivityGenerationRef.current += 1;
+    pendingAudioActivityRef.current = null;
+    abortMocaNavigationRequests(backgroundSubmitControllersRef.current);
+    clearMocaPageTimers();
+    advanceOnStreamDoneRef.current = false;
+    setWaitingStageAdvanceByTimeout(false);
+    setPendingAudioBlob(null);
+    setPendingAudioInteractionMode(null);
+    setPendingTranscriptText(null);
+    setPendingTranscriptSource(null);
+    setPendingSegmentMeta(undefined);
+    setSerialSevensDirective(null);
+    setAutoPlayAudioUrl("");
+    setIsStageRecording(false);
+
+    const failures: unknown[] = [];
+    try {
+      await discardMocaActivityBeforeNavigation();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await forceStopAllRecording();
+    } catch (error) {
+      failures.push(error);
+    }
+
+    setIsUploading(false);
+    setPendingSince(null);
+    setThinkingSeconds(0);
+    setLastLatencySeconds(null);
+
+    if (failures.length > 0) {
+      stageTransitionLockRef.current = false;
+      throw new AggregateError(
+        failures,
+        "Failed to discard the current MoCA activity before navigation."
+      );
+    }
+  }, [clearMocaPageTimers, setAutoPlayAudioUrl]);
+
   const resetTopbarViewport = useCallback(() => {
     setIsTopbarCollapsed(false);
     lastScrollTopRef.current = 0;
@@ -635,6 +709,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
   const finalizeAdTestAudioTurn = useCallback(
     (shouldAdvanceStage: boolean) => {
+      pendingAudioActivityRef.current = null;
       const stage = currentStageRef.current;
       const successCount = (stageSuccessfulAudioCountRef.current[stage] || 0) + 1;
       stageSuccessfulAudioCountRef.current[stage] = successCount;
@@ -658,7 +733,12 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const handleAdTestStreamDone = useCallback(
     (event?: Extract<StreamEvent, { type: "done" }>) => {
       // 切题锁持有期间，忽略所有 SSE 响应，防止旧录音回调触发新轮次启动
-      if (stageTransitionLockRef.current) return;
+      if (
+        stageTransitionLockRef.current ||
+        pendingAudioActivityRef.current !== stageActivityGenerationRef.current
+      ) {
+        return;
+      }
       const isSerialTurn =
         currentStageRef.current === 6 &&
         pendingAudioInteractionMode === "serial_sevens";
@@ -695,7 +775,12 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
   const handleAdTestStreamError = useCallback(() => {
     // 切题锁持有期间，忽略 SSE 错误回调，防止旧录音回调触发新轮次启动
-    if (stageTransitionLockRef.current) return;
+    if (
+      stageTransitionLockRef.current ||
+      pendingAudioActivityRef.current !== stageActivityGenerationRef.current
+    ) {
+      return;
+    }
     const isSerialTurn =
       currentStageRef.current === 6 &&
       pendingAudioInteractionMode === "serial_sevens";
@@ -712,11 +797,14 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setPendingAudioInteractionMode(null);
     setPendingTranscriptText(null);
     setPendingTranscriptSource(null);
+    pendingAudioActivityRef.current = null;
   }, [pendingAudioInteractionMode]);
 
   const handleStageComplete = useCallback(async () => {
     if (stageTransitionLockRef.current) return;
     stageTransitionLockRef.current = true;
+    stageActivityGenerationRef.current += 1;
+    pendingAudioActivityRef.current = null;
     try {
       // 提前清空 pending 状态，防止切题期间 SSE 回调误判 isSerialTurn
       setPendingAudioBlob(null);
@@ -734,6 +822,9 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     const stage = currentStageRef.current;
     if (stage > totalStages) return;
     stageTransitionLockRef.current = true;
+    stageActivityGenerationRef.current += 1;
+    pendingAudioActivityRef.current = null;
+    clearMocaPageTimers();
     try {
       await requestDebugPauseRecording();
       stopExclusiveAudioPlayback();
@@ -752,13 +843,14 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     } catch {
       stageTransitionLockRef.current = false;
     }
-  }, [setAutoPlayAudioUrl, totalStages]);
+  }, [clearMocaPageTimers, setAutoPlayAudioUrl, totalStages]);
 
   const handleAudioReady = useCallback(async (
     audioBlob: Blob,
     options?: AdTestAudioReadyOptions
   ) => {
     if (stageTransitionLockRef.current) return;
+    const activityGeneration = stageActivityGenerationRef.current;
     const shouldAdvanceStage = Boolean(options?.shouldAdvanceStage);
     const advanceImmediately = Boolean(options?.advanceImmediately);
     const skipAudioUpload = Boolean(options?.skipAudioUpload);
@@ -779,6 +871,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         setPendingTranscriptSource(null);
         setPendingSegmentMeta(undefined);
         await stopStagePlayback();
+        if (
+          activityGeneration !== stageActivityGenerationRef.current
+        ) {
+          return;
+        }
         finalizeAdTestAudioTurn(shouldAdvanceStage);
         setPendingAudioInteractionMode(null);
 
@@ -806,6 +903,8 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       }
 
       setBackendStatus(`Backend: stage ${stageAtSubmission} audio queued in background`);
+      const backgroundController = new AbortController();
+      backgroundSubmitControllersRef.current.add(backgroundController);
       void submitAdTestAudioInBackground({
         audio: audioBlob,
         sessionId: currentSessionId || undefined,
@@ -817,11 +916,19 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         transcriptSource: transcriptSource || undefined,
         submissionMeta: submissionMeta ?? undefined,
         segmentMeta: segmentMeta ?? undefined,
+        signal: backgroundController.signal,
       }).then(() => {
+        if (activityGeneration !== stageActivityGenerationRef.current) return;
         setBackendStatus(`Backend: stage ${stageAtSubmission} audio processed in background`);
       }).catch((error: unknown) => {
+        if (backgroundController.signal.aborted) return;
+        if (activityGeneration !== stageActivityGenerationRef.current) return;
         setBackendStatus(
           `Backend: stage ${stageAtSubmission} background processing failed ❌ ${getErrorMessage(error, "未知错误")}`
+        );
+      }).finally(() => {
+        backgroundSubmitControllersRef.current.delete(
+          backgroundController
         );
       });
       } finally {
@@ -839,7 +946,12 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       setPendingSince(null);
       setThinkingSeconds(0);
       setLastLatencySeconds(null);
-      window.setTimeout(() => {
+      if (deferredAdvanceTimerRef.current != null) {
+        window.clearTimeout(deferredAdvanceTimerRef.current);
+      }
+      deferredAdvanceTimerRef.current = window.setTimeout(() => {
+        deferredAdvanceTimerRef.current = null;
+        if (activityGeneration !== stageActivityGenerationRef.current) return;
         finalizeAdTestAudioTurn(shouldAdvanceStage);
       }, 120);
       return;
@@ -849,6 +961,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setPendingTranscriptText(transcriptText);
     setPendingTranscriptSource(transcriptSource);
     setPendingSegmentMeta(segmentMeta ?? undefined);
+    pendingAudioActivityRef.current = activityGeneration;
     setPendingAudioBlob(audioBlob);
   }, [currentSessionId, finalizeAdTestAudioTurn, screeningPrompt, stopStagePlayback]);
 
@@ -862,16 +975,17 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setPendingAudioInteractionMode(null);
     setPendingTranscriptText(null);
     setPendingTranscriptSource(null);
+    setPendingSegmentMeta(undefined);
+    pendingAudioActivityRef.current = null;
+    stageActivityGenerationRef.current += 1;
+    abortMocaNavigationRequests(backgroundSubmitControllersRef.current);
     setSerialSevensDirective(null);
     setStageIndex(1);
     stageSuccessfulAudioCountRef.current = {};
     stageDialogScopeRef.current = "";
     setIsStageRecording(false);
     setWaitingStageAdvanceByTimeout(false);
-    if (stageTimerRef.current != null) {
-      window.clearTimeout(stageTimerRef.current);
-      stageTimerRef.current = null;
-    }
+    clearMocaPageTimers();
     setIsUploading(false);
     setIsHydratingSession(false);
     setPendingSince(null);
@@ -879,6 +993,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     setLastLatencySeconds(null);
   }, [
     messages,
+    clearMocaPageTimers,
     resetSessionState,
     resetTtsPlayback,
     setAutoPlayAudioUrl,
@@ -911,9 +1026,15 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     onStreamError: handleAdTestStreamError,
     setCurrentSessionPromptMode,
     setCurrentSessionUnansweredCount,
+    enableMocaNavigationDiscard:
+      import.meta.env.DEV &&
+      hasStartedTest &&
+      isActive &&
+      activeBattery === "moca-8.3-mandarin",
   });
 
   const handleLogout = useCallback(() => {
+    routeLeavingRef.current = true;
     onLogout?.();
     void stopStagePlayback();
     resetAdTestViewState();
@@ -962,6 +1083,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   ]);
 
   const handleExitToStart = useCallback(() => {
+    routeLeavingRef.current = true;
     void stopStagePlayback();
     resetAdTestViewState();
     resetTopbarViewport();
@@ -996,6 +1118,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     }
 
     setIsStartingTest(true);
+    routeLeavingRef.current = false;
     setStartError("");
     setPatientId(trimmedPatientId);
 
@@ -1027,6 +1150,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
       setBackendStatus("Backend: ad test session started");
       setIsReviewingStartInfo(false);
       setHasStartedTest(true);
+      routeLeavingRef.current = false;
     } catch (error: unknown) {
       setStartError(getErrorMessage(error, "\u542f\u52a8\u7b5b\u67e5\u5931\u8d25\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5\u3002"));
       setBackendStatus(
@@ -1053,6 +1177,7 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
   const handlePromptModeChange = useCallback(
     (nextMode: "screening" | "companion") => {
       if (nextMode === "screening") return;
+      routeLeavingRef.current = true;
       navigate("/companion");
     },
     [navigate]
@@ -1213,6 +1338,13 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
   useEffect(() => {
     if (!hasStartedTest || !isActive) return;
+    if (
+      import.meta.env.DEV &&
+      activeBattery === "moca-8.3-mandarin" &&
+      mocaLocalSelectionActiveRef.current
+    ) {
+      return;
+    }
     setWaitingStageAdvanceByTimeout(false);
     if (stageTimerRef.current != null) {
       window.clearTimeout(stageTimerRef.current);
@@ -1220,9 +1352,18 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
     }
     const limitSec = batteryConfig.timeLimits[currentStage];
     if (!limitSec) return;
+    const activityGeneration = stageActivityGenerationRef.current;
     stageTimerRef.current = window.setTimeout(() => {
-      setWaitingStageAdvanceByTimeout(true);
       stageTimerRef.current = null;
+      if (
+        activityGeneration !== stageActivityGenerationRef.current ||
+        stageTransitionLockRef.current ||
+        (import.meta.env.DEV &&
+          mocaLocalSelectionActiveRef.current)
+      ) {
+        return;
+      }
+      setWaitingStageAdvanceByTimeout(true);
     }, limitSec * 1000);
 
     return () => {
@@ -1231,7 +1372,13 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         stageTimerRef.current = null;
       }
     };
-  }, [batteryConfig.timeLimits, currentStage, hasStartedTest, isActive]);
+  }, [
+    activeBattery,
+    batteryConfig.timeLimits,
+    currentStage,
+    hasStartedTest,
+    isActive,
+  ]);
 
   useEffect(() => {
     if (!waitingStageAdvanceByTimeout || !hasStartedTest || !isActive) return;
@@ -1257,13 +1404,20 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
 
   useEffect(() => {
     if (!hasStartedTest) return;
+    if (
+      import.meta.env.DEV &&
+      activeBattery === "moca-8.3-mandarin" &&
+      mocaLocalSelectionActiveRef.current
+    ) {
+      return;
+    }
     if (stageHasManagedPromptAudio(activeBattery, currentStage)) return;
     const text = batteryConfig.fixedStageText[currentStage];
     if (!text) return;
 
     const messageId = uid();
     let cancelled = false;
-    let stagePlayTimer: number | null = null;
+    const activityGeneration = stageActivityGenerationRef.current;
     const effectStartedAt = performance.now();
     setBackendStatus(`Backend: loading fixed stage ${currentStage} intro audio`);
     setMessages((prev) => [
@@ -1284,7 +1438,11 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         currentSessionId || "",
         batteryConfig.fixedStageAudio
       );
-      if (cancelled || !resolvedAudioUrl) {
+      if (
+        cancelled ||
+        activityGeneration !== stageActivityGenerationRef.current ||
+        !resolvedAudioUrl
+      ) {
         if (!cancelled) {
           setBackendStatus(`Backend: stage ${currentStage} intro audio unavailable`);
         }
@@ -1307,23 +1465,144 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
         0,
         targetDelayMs - Math.floor(performance.now() - effectStartedAt)
       );
-      stagePlayTimer = window.setTimeout(() => {
-        if (cancelled) return;
+      if (stageIntroTimerRef.current != null) {
+        window.clearTimeout(stageIntroTimerRef.current);
+      }
+      const timerId = window.setTimeout(() => {
+        if (stageIntroTimerRef.current === timerId) {
+          stageIntroTimerRef.current = null;
+        }
+        if (
+          cancelled ||
+          activityGeneration !== stageActivityGenerationRef.current ||
+          stageTransitionLockRef.current
+        ) {
+          return;
+        }
         setAutoPlayAudioUrl(resolvedAudioUrl);
       }, remainingDelayMs);
+      stageIntroTimerRef.current = timerId;
       setBackendStatus(`Backend: fixed stage ${currentStage} intro ready`);
     })();
 
     return () => {
       cancelled = true;
-      if (stagePlayTimer != null) {
-        window.clearTimeout(stagePlayTimer);
+      if (stageIntroTimerRef.current != null) {
+        window.clearTimeout(stageIntroTimerRef.current);
+        stageIntroTimerRef.current = null;
       }
     };
   }, [activeBattery, batteryConfig.fixedStageAudio, batteryConfig.fixedStageText, currentSessionId, currentStage, hasStartedTest, setAutoPlayAudioUrl, setBackendStatus, setMessages]);
 
   const currentStageMeta = batteryConfig.stages[currentStage - 1];
   const progressPct = Math.min(100, Math.max(0, ((currentStage - 1) / totalStages) * 100));
+  const renderAdTestContainer = (
+    localNavigation?: MocaLocalNavigationRenderContext
+  ) => {
+    const renderedStage = currentStage;
+    const renderedActivity = stageActivityGenerationRef.current;
+    return (
+      <AdTestContainer
+        key={`${activeBattery}-${currentStage}`}
+        battery={activeBattery}
+        stage={currentStage}
+        isActive={isActive}
+        autoPlayAudioUrl={autoPlayAudioUrl}
+        onAutoPlayHandled={() => {
+          if (
+            stageTransitionLockRef.current ||
+            renderedActivity !== stageActivityGenerationRef.current
+          ) {
+            return;
+          }
+          setAutoPlayAudioUrl("");
+        }}
+        onAudioReady={(audioBlob, options) => {
+          if (
+            stageTransitionLockRef.current ||
+            renderedStage !== currentStageRef.current ||
+            renderedActivity !== stageActivityGenerationRef.current
+          ) {
+            return;
+          }
+          return handleAudioReady(audioBlob, options);
+        }}
+        onStageComplete={() => {
+          if (
+            stageTransitionLockRef.current ||
+            renderedStage !== currentStageRef.current ||
+            renderedActivity !== stageActivityGenerationRef.current
+          ) {
+            return;
+          }
+          return handleStageComplete();
+        }}
+        onRecordingStateChange={(state) => {
+          if (
+            renderedActivity !== stageActivityGenerationRef.current
+          ) {
+            return;
+          }
+          setIsStageRecording(state.isRecording);
+        }}
+        disabled={isUploading || isHydratingSession}
+        serialSevensDirective={serialSevensDirective}
+        onLlmDialogueEntry={(entry) => {
+          if (
+            stageTransitionLockRef.current ||
+            renderedActivity !== stageActivityGenerationRef.current
+          ) {
+            return;
+          }
+          appendDialogueEntry(entry);
+        }}
+        localNavigationSelection={localNavigation?.selection}
+        onMocaUnitChange={
+          localNavigation
+            ? (unitId) => {
+                if (
+                  stageTransitionLockRef.current ||
+                  renderedActivity !== stageActivityGenerationRef.current
+                ) {
+                  return;
+                }
+                localNavigation.onMocaUnitChange(unitId);
+              }
+            : undefined
+        }
+        onMocaDrawingSaved={
+          localNavigation
+            ? (unitId, artifact) => {
+                if (
+                  stageTransitionLockRef.current ||
+                  renderedActivity !== stageActivityGenerationRef.current
+                ) {
+                  return;
+                }
+                localNavigation.onDrawingSaved(unitId, artifact);
+              }
+            : undefined
+        }
+        onMocaLocalUnitComplete={
+          localNavigation
+            ? (unitId) => {
+                if (
+                  stageTransitionLockRef.current ||
+                  renderedActivity !== stageActivityGenerationRef.current
+                ) {
+                  return;
+                }
+                localNavigation.onLocalUnitComplete(unitId);
+              }
+            : undefined
+        }
+        onNavigationBlockingChange={
+          localNavigation?.onNavigationBlockingChange
+        }
+        mocaLocalNavigationIsolation={Boolean(localNavigation)}
+      />
+    );
+  };
 
   return (
     <div className="ad-test-shell desktop-ui">
@@ -1348,7 +1627,10 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
           }
           onOpenAdScreeningAdmin={
             currentUser?.role === "admin"
-              ? () => navigate("/screening-admin")
+              ? () => {
+                  routeLeavingRef.current = true;
+                  navigate("/screening-admin");
+                }
               : undefined
           }
           onExportResearchMaterials={
@@ -1425,28 +1707,34 @@ export default function AdTestPage({ currentUser, onLogout }: AdTestPageProps) {
               </div>
             </section>
 
-            <AdTestContainer
-              key={`${activeBattery}-${currentStage}`}
-              battery={activeBattery}
-              stage={currentStage}
-              isActive={isActive}
-              autoPlayAudioUrl={autoPlayAudioUrl}
-              onAutoPlayHandled={() => setAutoPlayAudioUrl("")}
-              onAudioReady={(audioBlob, options) => {
-                if (currentStage !== currentStageRef.current) return;
-                return handleAudioReady(audioBlob, options);
-              }}
-              onStageComplete={() => {
-                if (currentStage !== currentStageRef.current) return;
-                return handleStageComplete();
-              }}
-              onRecordingStateChange={(state) => {
-                setIsStageRecording(state.isRecording);
-              }}
-              disabled={isUploading || isHydratingSession}
-              serialSevensDirective={serialSevensDirective}
-              onLlmDialogueEntry={appendDialogueEntry}
-            />
+            {import.meta.env.DEV &&
+            hasStartedTest &&
+            isActive &&
+            activeBattery === "moca-8.3-mandarin" ? (
+              <MocaLocalKeyboardNavigationBoundary
+                stage={currentStage}
+                beforeNavigate={handleMocaBeforeNavigate}
+                onStageChange={(stage) => setStageIndex(stage)}
+                onTargetMounted={() => {
+                  stageTransitionLockRef.current = false;
+                }}
+                isBlocked={() =>
+                  stageTransitionLockRef.current ||
+                  isHydratingSession ||
+                  isStartingTest ||
+                  routeLeavingRef.current
+                }
+                onSelectionModeChange={(active) => {
+                  mocaLocalSelectionActiveRef.current = active;
+                }}
+              >
+                {(localNavigation) =>
+                  renderAdTestContainer(localNavigation)
+                }
+              </MocaLocalKeyboardNavigationBoundary>
+            ) : (
+              renderAdTestContainer()
+            )}
 
             {canViewLlmDialogue ? (
               <MocaLlmDialogueDrawer

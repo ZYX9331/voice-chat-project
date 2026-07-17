@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the VoxSense IP certificate every six hours
+
+[Timer]
+OnCalendar=*-*-* 00/6:15:00
+RandomizedDelaySec=30m
+Persistent=true
+Unit=voxsense-ip-cert-renew.service
+
+[Install]
+WantedBy=timers.target

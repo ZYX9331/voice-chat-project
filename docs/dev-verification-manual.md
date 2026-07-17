@@ -411,7 +411,7 @@ npm run lint
 - `TTS_APP_ID`
 - `TTS_ACCESS_TOKEN`
 
-前端不需要 API 地址环境变量。`frontend/src/shared/config.ts` 的 `API_BASE` 固定为空字符串，浏览器请求同源路径，再由 Vite proxy 转到本机 `http://127.0.0.1:8001` 或由 Pages Function 转到生产后端。
+`frontend/src/shared/config.ts` 从 `VITE_API_BASE` 读取生产 API 地址。该变量在本地开发中保持为空，让浏览器请求同源路径并由 Vite proxy 转到本机 `http://127.0.0.1:8001`；生产构建则通过 `.env.production` 直连腾讯云 Nginx 443。
 
 这就是为什么业务代码里不应该到处写死：
 
@@ -422,8 +422,9 @@ fetch("http://127.0.0.1:8001/api/...")
 正确套路：
 
 - 本地：`API_BASE=""`，走 Vite proxy。
-- 生产：`API_BASE=""`，走同源 Pages Function；`BACKEND_ORIGIN` 只在 Cloudflare Pages Secret 中配置。
-- 后端 CORS：仅在确有跨域调用时通过 `ALLOW_ORIGINS` 显式配置。
+- 生产：`API_BASE="https://110.40.192.156"`，所有普通 API 直连腾讯云。
+- 流式生产请求使用 `VITE_STREAM_ORIGIN` 和 `VITE_AD_TEST_RESULT_WS_ORIGIN`，不回退 Pages 或 Tunnel。
+- 后端 CORS：显式允许 `https://voxsense.pages.dev` 及其预览子域。
 
 ## 10. 一次完整排查的推荐顺序
 

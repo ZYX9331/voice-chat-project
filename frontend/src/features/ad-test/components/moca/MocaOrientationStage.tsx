@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
@@ -7,6 +7,7 @@ import MocaPromptGuideCard from "@features/ad-test/components/moca/MocaPromptGui
 import { MOCA_TOTAL_STAGES } from "@features/ad-test/components/moca/mocaStageConfig";
 import { useRealtimeAsrRecorderBridge } from "@features/ad-test/hooks/useRealtimeAsrRecorderBridge";
 import { useSseDrivenMocaStage } from "@features/ad-test/hooks/useSseDrivenMocaStage";
+import { mapStage11PayloadToMocaUnitId } from "@features/ad-test/components/moca/mocaRuntimeUnitMapping";
 import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types/adTest";
 import type { LlmDialogueEntryInput } from "@features/ad-test/types/llmDialogue";
 
@@ -21,6 +22,7 @@ type Props = {
   onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
   disabled?: boolean;
   onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
+  onMocaUnitChange?: (unitId: string) => void;
 };
 
 function readString(payload: Record<string, unknown>, key: string) {
@@ -55,7 +57,12 @@ export default function MocaOrientationStage({
   onRecordingStateChange,
   disabled = false,
   onLlmDialogueEntry,
+  onMocaUnitChange,
 }: Props) {
+  useEffect(() => {
+    onMocaUnitChange?.("11-DATE_OPEN");
+  }, [onMocaUnitChange]);
+
   const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
   const handleTaskComplete = useCallback(() => {
     onAudioReady(new Blob([], { type: "audio/webm" }), {
@@ -88,7 +95,13 @@ export default function MocaOrientationStage({
     uploadStatusText: "正在上传音频并识别...",
     emptyTranscriptText: "(timeout: no response)",
     transcriptUnavailableText: "转写结果暂不可用",
+    onStartRecording: (payload) => {
+      const unitId = mapStage11PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
+    },
     onPlayAudio: (payload) => {
+      const unitId = mapStage11PayloadToMocaUnitId(payload);
+      if (unitId) onMocaUnitChange?.(unitId);
       onLlmDialogueEntry?.({ stage: 11, speaker: "examiner", content: getPromptText(payload) });
     },
     onTranscript: (transcript) => {

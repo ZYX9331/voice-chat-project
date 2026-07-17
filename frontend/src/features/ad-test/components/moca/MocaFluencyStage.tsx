@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import MocaStageFrame from "@features/ad-test/components/moca/MocaStageFrame";
 import MocaFamilyActionButton from "@features/ad-test/components/moca/MocaFamilyActionButton";
 import MocaLateStageOperatorFeedback from "@features/ad-test/components/moca/MocaLateStageOperatorFeedback";
@@ -17,6 +18,7 @@ type Props = {
   onRecordingStateChange?: (s: { isRecording: boolean; secondsLeft: number | null }) => void;
   disabled?: boolean;
   onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
+  onMocaUnitChange?: (unitId: string) => void;
 };
 
 export default function MocaFluencyStage({
@@ -29,7 +31,12 @@ export default function MocaFluencyStage({
   onRecordingStateChange,
   disabled = false,
   onLlmDialogueEntry,
+  onMocaUnitChange,
 }: Props) {
+  useEffect(() => {
+    onMocaUnitChange?.("8-fluency");
+  }, [onMocaUnitChange]);
+
   const runtime = useRealtimeAsrTask({
     stage,
     disabled,

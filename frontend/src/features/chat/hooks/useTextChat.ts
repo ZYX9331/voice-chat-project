@@ -5,9 +5,12 @@ import type {
   SetStateAction,
   MutableRefObject,
 } from "react";
-import { API_BASE } from "@shared/config";
 import { getErrorMessage } from "@shared/errorUtils";
-import { requestFullTts, streamSSE } from "@features/chat/api/chatApi";
+import {
+  requestFullTts,
+  streamChatWebSocket,
+} from "@features/chat/api/chatApi";
+import type { TextChatStreamPayload } from "@features/chat/api/chatApi";
 import { resolveAudioUrl, uid } from "@features/chat/utils/chatUtils";
 import type { ChatMsg } from "@features/chat/types/chat";
 
@@ -117,15 +120,7 @@ export function useTextChat({
       setLastLatencySeconds(null);
       setBackendStatus("Backend: sending request");
 
-        const payload: {
-          text: string;
-          sessionId: string | null;
-          promptMode: "screening" | "companion";
-          systemPromptOverride: string;
-          stage?: number;
-          assistantMessageId?: string;
-          ttsEnabled?: boolean;
-        } = {
+        const payload: TextChatStreamPayload = {
           text: trimmed,
           sessionId: currentSessionId || null,
           promptMode,
@@ -137,13 +132,8 @@ export function useTextChat({
           payload.stage = stage;
         }
 
-        await streamSSE(
-          `${API_BASE}/chat/text/stream-tts`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          },
+        await streamChatWebSocket(
+          payload,
           (event) => {
           if (event.type === "start") {
             if (event.sessionId) {

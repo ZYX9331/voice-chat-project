@@ -6,11 +6,14 @@ import type { AdTestAudioReadyOptions, TestStage } from "@features/ad-test/types
 import type { LlmDialogueEntryInput } from "@features/ad-test/types/llmDialogue";
 import { useStreamAsr } from "@shared/asr/useStreamAsr";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
+import { createMocaNavigationResourceScope } from "@shared/audio/mocaNavigationDiscard";
 import {
+  registerMocaNavigationDiscardHandler,
   registerTransientAudioTransitionHandler,
   subscribeDebugPauseRecording,
 } from "@shared/audio/transientAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
+import { openStreamingEventSource } from "@shared/streamingOrigin";
 
 type RecordingState = { isRecording: boolean; secondsLeft: number | null };
 type FluencyPhase = "ready" | "counting" | "submitting" | "finished";
@@ -38,7 +41,11 @@ function readToken() {
 }
 
 function fluencyPath(path: "init" | "segment" | "flush" | "stream") {
-  return `/api/v1/ad-test/fluency/${path}?token=${encodeURIComponent(readToken())}`;
+  return `/api/v1/ad-test/fluency/${path}`;
+}
+
+function fluencyAuthHeaders() {
+  return { Authorization: `Bearer ${readToken()}` };
 }
 
 function normalizeTranscriptSnapshot(value: string) {
@@ -84,6 +91,8 @@ export function useRealtimeAsrTask({
   const segmentQueueRef = useRef<Promise<void>>(Promise.resolve());
   const startTestRef = useRef<() => Promise<void>>(async () => {});
   const runTokenRef = useRef(0);
+  const runActivityRef = useRef(0);
+  const navigationResourceScopeRef = useRef(createMocaNavigationResourceScope());
 
   const rawRecorder = useSerialRawRecorder();
   const { isPromptBusy, startFlow, cancelFlow } = useMocaPromptFlowController();
@@ -93,17 +102,18 @@ export function useRealtimeAsrTask({
     notifyAudioAutoplayBlocked,
   } = useCompatibility();
 
-  const sendSegmentToBackend = useCallback(async (text: string) => {
-    if (!acceptBackendSegmentsRef.current) return;
-    const response = await fetch(fluencyPath("segment"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
-    if (!response.ok) {
-      throw new Error(`Stage 8 segment failed: ${response.status}`);
-    }
-  }, []);
+  const fetchForCurrentActivity = useCallback(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const controller =
+        navigationResourceScopeRef.current.createAbortController();
+      try {
+        return await fetch(input, { ...init, signal: controller.signal });
+      } finally {
+        navigationResourceScopeRef.current.releaseAbortController(controller);
+      }
+    },
+    []
+  );
 
   const clearStableTranscriptTimer = useCallback(() => {
     if (stableTranscriptTimerRef.current !== null) {
@@ -112,12 +122,17 @@ export function useRealtimeAsrTask({
     }
   }, []);
 
+  const sendSegmentToBackendRef = useRef<
+    (text: string, runToken: number) => Promise<void>
+  >(async () => {});
+
   const enqueueSegment = useCallback((text: string) => {
+    const runToken = runTokenRef.current;
     segmentQueueRef.current = segmentQueueRef.current
       .catch(() => undefined)
-      .then(() => sendSegmentToBackend(text));
+      .then(() => sendSegmentToBackendRef.current(text, runToken));
     return segmentQueueRef.current;
-  }, [sendSegmentToBackend]);
+  }, []);
 
   const commitStableTranscript = useCallback((text: string) => {
     const snapshot = normalizeTranscriptSnapshot(text);
@@ -129,7 +144,15 @@ export function useRealtimeAsrTask({
   }, [enqueueSegment]);
 
   const handleSegmentSyncError = useCallback((error: unknown) => {
-    if (!mountedRef.current) return;
+    if (
+      !mountedRef.current ||
+      !navigationResourceScopeRef.current.isActivityCurrent(
+        runActivityRef.current
+      ) ||
+      (error instanceof DOMException && error.name === "AbortError")
+    ) {
+      return;
+    }
     const reason = error instanceof Error ? error.message : "未知错误";
     setErrorMessage(`实时转写同步失败：${reason}`);
   }, []);
@@ -137,6 +160,7 @@ export function useRealtimeAsrTask({
   const scheduleStableTranscript = useCallback((text: string, isFinal: boolean) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const activity = runActivityRef.current;
     pendingTranscriptRef.current = trimmed;
     clearStableTranscriptTimer();
     if (isFinal) {
@@ -145,6 +169,11 @@ export function useRealtimeAsrTask({
     }
     stableTranscriptTimerRef.current = window.setTimeout(() => {
       stableTranscriptTimerRef.current = null;
+      if (
+        !navigationResourceScopeRef.current.isActivityCurrent(activity)
+      ) {
+        return;
+      }
       void commitStableTranscript(pendingTranscriptRef.current).catch(handleSegmentSyncError);
     }, STABLE_TRANSCRIPT_DELAY_MS);
   }, [clearStableTranscriptTimer, commitStableTranscript, handleSegmentSyncError]);
@@ -160,6 +189,15 @@ export function useRealtimeAsrTask({
   const asr = useStreamAsr({
     stage: 8,
     onTranscript: (text, isFinal) => {
+      if (
+        !mountedRef.current ||
+        !acceptBackendSegmentsRef.current ||
+        !navigationResourceScopeRef.current.isActivityCurrent(
+          runActivityRef.current
+        )
+      ) {
+        return;
+      }
       const trimmed = text.trim();
       if (!trimmed) return;
       scheduleStableTranscript(trimmed, isFinal);
@@ -208,6 +246,8 @@ export function useRealtimeAsrTask({
 
   const beginRun = useCallback(() => {
     runTokenRef.current += 1;
+    runActivityRef.current =
+      navigationResourceScopeRef.current.captureActivity();
     return runTokenRef.current;
   }, []);
 
@@ -217,9 +257,35 @@ export function useRealtimeAsrTask({
 
   const isRunActive = useCallback(
     (runToken: number) =>
-      mountedRef.current && runToken === runTokenRef.current,
+      mountedRef.current &&
+      runToken === runTokenRef.current &&
+      navigationResourceScopeRef.current.isActivityCurrent(
+        runActivityRef.current
+      ),
     []
   );
+
+  const sendSegmentToBackend = useCallback(
+    async (text: string, runToken: number) => {
+      if (
+        !acceptBackendSegmentsRef.current ||
+        !isRunActive(runToken)
+      ) {
+        return;
+      }
+      const response = await fetchForCurrentActivity(fluencyPath("segment"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...fluencyAuthHeaders() },
+        body: JSON.stringify({ text }),
+      });
+      if (!isRunActive(runToken)) return;
+      if (!response.ok) {
+        throw new Error(`Stage 8 segment failed: ${response.status}`);
+      }
+    },
+    [fetchForCurrentActivity, isRunActive]
+  );
+  sendSegmentToBackendRef.current = sendSegmentToBackend;
 
   const stopDualRecorders = useCallback(
     async (stopReason: Parameters<typeof rawRecorder.stop>[0]) => {
@@ -269,8 +335,10 @@ export function useRealtimeAsrTask({
     return true;
   }, [isRunActive, rawRecorder, releaseSharedCapture, stopDualRecorders]);
 
-  const persistAudioAndAdvance = useCallback(async () => {
+  const persistAudioAndAdvance = useCallback(async (runToken: number) => {
+    if (!isRunActive(runToken)) return;
     if (persistedAudioRef.current) {
+      if (!isRunActive(runToken)) return;
       onAudioReady(new Blob([], { type: "audio/webm" }), {
         shouldAdvanceStage: true,
         advanceImmediately: true,
@@ -281,8 +349,15 @@ export function useRealtimeAsrTask({
 
     const audioBlob = rawRecorder.getMergedBlob();
     if (audioBlob.size > 0) {
-      await uploadAudio(audioBlob, stage);
+      const controller =
+        navigationResourceScopeRef.current.createAbortController();
+      try {
+        await uploadAudio(audioBlob, stage, controller.signal);
+      } finally {
+        navigationResourceScopeRef.current.releaseAbortController(controller);
+      }
     }
+    if (!isRunActive(runToken)) return;
     persistedAudioRef.current = true;
     rawRecorder.clear();
     onAudioReady(new Blob([], { type: "audio/webm" }), {
@@ -290,10 +365,16 @@ export function useRealtimeAsrTask({
       advanceImmediately: true,
       skipAudioUpload: true,
     });
-  }, [onAudioReady, rawRecorder, stage]);
+  }, [isRunActive, onAudioReady, rawRecorder, stage]);
 
   const finishRecording = useCallback(async () => {
-    if (finalizingRef.current || !mountedRef.current) return;
+    const runToken = runTokenRef.current;
+    if (
+      finalizingRef.current ||
+      !isRunActive(runToken)
+    ) {
+      return;
+    }
     finalizingRef.current = true;
     recordingEndAtRef.current = null;
     setPhase("submitting");
@@ -303,17 +384,17 @@ export function useRealtimeAsrTask({
 
     try {
       await stopDualRecorders("complete");
-      if (!mountedRef.current) return;
+      if (!isRunActive(runToken)) return;
       setPhase("finished");
-      await persistAudioAndAdvance();
+      await persistAudioAndAdvance(runToken);
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!isRunActive(runToken)) return;
       setErrorMessage(error instanceof Error ? error.message : "词语流畅性录音保存失败。");
       setPhase("finished");
     } finally {
       finalizingRef.current = false;
     }
-  }, [clearTimer, persistAudioAndAdvance, stopDualRecorders]);
+  }, [clearTimer, isRunActive, persistAudioAndAdvance, stopDualRecorders]);
 
   const playAudioAndResume = useCallback(
     async (file: string) => {
@@ -373,8 +454,37 @@ export function useRealtimeAsrTask({
     }
   }, [playAudioAndResume]);
 
-  const connectSse = useCallback((runToken: number) => {
-    const evt = new EventSource(fluencyPath("stream"));
+  const connectSse = useCallback(async (runToken: number) => {
+    const ticketResponse = await fetchForCurrentActivity(
+      "/api/v1/ad-test/fluency/stream-ticket",
+      {
+        method: "POST",
+        headers: fluencyAuthHeaders(),
+      }
+    );
+    if (!ticketResponse.ok) {
+      throw new Error(`Stage 8 SSE ticket failed: ${ticketResponse.status}`);
+    }
+    const ticketPayload = (await ticketResponse.json()) as { ticket?: string };
+    if (!ticketPayload.ticket) {
+      throw new Error("Stage 8 SSE ticket missing");
+    }
+    if (!isRunActive(runToken)) return;
+    const controller =
+      navigationResourceScopeRef.current.createAbortController();
+    let evt: EventSource;
+    try {
+      evt = await openStreamingEventSource(
+        `${fluencyPath("stream")}?ticket=${encodeURIComponent(ticketPayload.ticket)}`,
+        controller.signal
+      );
+    } finally {
+      navigationResourceScopeRef.current.releaseAbortController(controller);
+    }
+    if (!isRunActive(runToken)) {
+      evt.close();
+      return;
+    }
     sseRef.current = evt;
 
     evt.addEventListener("play_audio", (e) => {
@@ -409,18 +519,31 @@ export function useRealtimeAsrTask({
         sseRef.current = null;
       }
     };
-  }, [finishRecording, isRunActive, onLlmDialogueEntry, playAudioAndResume]);
+  }, [
+    fetchForCurrentActivity,
+    finishRecording,
+    isRunActive,
+    onLlmDialogueEntry,
+    playAudioAndResume,
+  ]);
 
-  const flushSegments = useCallback(async () => {
-    const response = await fetch(fluencyPath("flush"), { method: "POST" });
+  const flushSegments = useCallback(async (runToken: number) => {
+    if (!isRunActive(runToken)) return;
+    const response = await fetchForCurrentActivity(fluencyPath("flush"), {
+      method: "POST",
+      headers: fluencyAuthHeaders(),
+    });
+    if (!isRunActive(runToken)) return;
     if (!response.ok) {
       throw new Error(`Stage 8 flush failed: ${response.status}`);
     }
-  }, []);
+  }, [fetchForCurrentActivity, isRunActive]);
 
   const submitEarly = useCallback(
     async (stopReason: Parameters<typeof rawRecorder.stop>[0]) => {
       if (phaseRef.current !== "counting" || finalizingRef.current) return;
+      const runToken = runTokenRef.current;
+      if (!isRunActive(runToken)) return;
       setErrorMessage("");
       setPhase("submitting");
       recordingEndAtRef.current = null;
@@ -428,11 +551,14 @@ export function useRealtimeAsrTask({
 
       try {
         await flushStableTranscriptQueue();
+        if (!isRunActive(runToken)) return;
         await stopDualRecorders(stopReason);
-        await flushSegments();
+        if (!isRunActive(runToken)) return;
+        await flushSegments(runToken);
+        if (!isRunActive(runToken)) return;
         await finishRecording();
       } catch (error) {
-        if (!mountedRef.current) return;
+        if (!isRunActive(runToken)) return;
         setErrorMessage(error instanceof Error ? error.message : "词语流畅性录音保存失败。");
         setPhase("finished");
       }
@@ -442,6 +568,7 @@ export function useRealtimeAsrTask({
       finishRecording,
       flushSegments,
       flushStableTranscriptQueue,
+      isRunActive,
       rawRecorder,
       stopDualRecorders,
     ]
@@ -476,8 +603,13 @@ export function useRealtimeAsrTask({
     setPhase("counting");
     setSecondsLeft(DURATION_S);
     try {
-      const response = await fetch(fluencyPath("init"), { method: "POST" });
+      const response = await fetchForCurrentActivity(fluencyPath("init"), {
+        method: "POST",
+        headers: fluencyAuthHeaders(),
+      });
+      if (!isRunActive(runToken)) return;
       if (!response.ok) throw new Error(`Stage 8 initialization failed: ${response.status}`);
+      await connectSse(runToken);
     } catch {
       if (!isRunActive(runToken)) return;
       phaseRef.current = "ready";
@@ -491,7 +623,6 @@ export function useRealtimeAsrTask({
       speaker: "examiner",
       content: "请从现在开始，在一分钟内尽量多说蔬菜的名字。想到一个说一个，重复的不算。",
     });
-    connectSse(runToken);
     let started = false;
     try {
       started = await startDualRecorders(runToken);
@@ -527,6 +658,7 @@ export function useRealtimeAsrTask({
     clearTimer,
     connectSse,
     disabled,
+    fetchForCurrentActivity,
     introPlaybackFailed,
     isRunActive,
     isPromptBusy,
@@ -564,6 +696,43 @@ export function useRealtimeAsrTask({
     });
   }, [clearIntroAutoStartTimer, scheduleIntroAutoStart, startFlow]);
 
+  const discardCurrentActivity = useCallback(async () => {
+    acceptBackendSegmentsRef.current = false;
+    invalidateRun();
+    navigationResourceScopeRef.current.invalidate();
+    clearIntroAutoStartTimer();
+    clearStableTranscriptTimer();
+    clearTimer();
+    recordingEndAtRef.current = null;
+    submitTimeoutRef.current = () => {};
+    pendingTranscriptRef.current = "";
+    lastSubmittedTranscriptRef.current = "";
+    pendingPromptAudioFileRef.current = "";
+    segmentQueueRef.current = Promise.resolve();
+    sseRef.current?.close();
+    sseRef.current = null;
+    cancelFlow();
+    asrRef.current.stop();
+    asrRef.current.abort();
+    releaseSharedCapture();
+    await rawRecorder.stop("debug_pause");
+    rawRecorder.clear();
+    finalizingRef.current = false;
+    phaseRef.current = "ready";
+    setPhase("ready");
+    setSecondsLeft(DURATION_S);
+    onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+  }, [
+    cancelFlow,
+    clearIntroAutoStartTimer,
+    clearStableTranscriptTimer,
+    clearTimer,
+    invalidateRun,
+    onRecordingStateChange,
+    rawRecorder,
+    releaseSharedCapture,
+  ]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -595,6 +764,7 @@ export function useRealtimeAsrTask({
       // to restart the introduction after this cleanup stops its first attempt.
       introStartedRef.current = false;
       invalidateRun();
+      navigationResourceScopeRef.current.invalidate();
       clearIntroAutoStartTimer();
       clearStableTranscriptTimer();
       clearTimer();
@@ -657,32 +827,16 @@ export function useRealtimeAsrTask({
 
   useEffect(() => {
     return subscribeDebugPauseRecording(async () => {
-      invalidateRun();
-      clearIntroAutoStartTimer();
-      clearStableTranscriptTimer();
-      clearTimer();
-      sseRef.current?.close();
-      sseRef.current = null;
-      cancelFlow();
-      asrRef.current.stop();
-      asrRef.current.abort();
-      await stopDualRecorders("debug_pause");
-      rawRecorder.clear();
-      releaseSharedCapture();
-      setPhase("ready");
-      onRecordingStateChange?.({ isRecording: false, secondsLeft: null });
+      await discardCurrentActivity();
     });
-  }, [
-    cancelFlow,
-    clearIntroAutoStartTimer,
-    clearStableTranscriptTimer,
-    clearTimer,
-    invalidateRun,
-    onRecordingStateChange,
-    rawRecorder,
-    releaseSharedCapture,
-    stopDualRecorders,
-  ]);
+  }, [discardCurrentActivity]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() =>
+      discardCurrentActivity()
+    );
+  }, [discardCurrentActivity]);
 
   return {
     phase,

@@ -3,8 +3,11 @@ import {
   playExclusiveAudioUrl,
   stopExclusiveAudioPlayback,
 } from "@shared/audio/exclusiveAudio";
-import { registerTransientAudioTransitionHandler } from "@shared/audio/transientAudio";
-import { subscribeDebugPauseRecording } from "@shared/audio/transientAudio";
+import {
+  registerMocaNavigationDiscardHandler,
+  registerTransientAudioTransitionHandler,
+  subscribeDebugPauseRecording,
+} from "@shared/audio/transientAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
 
 export type MocaPromptFlowItem = {
@@ -186,6 +189,13 @@ export function useMocaPromptFlowController() {
 
   useEffect(() => {
     return subscribeDebugPauseRecording(() => {
+      cancelFlow();
+    });
+  }, [cancelFlow]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() => {
       cancelFlow();
     });
   }, [cancelFlow]);

@@ -123,7 +123,7 @@ export default function MocaAdminDrawingOverlay({
 
   return (
     <section className="review-admin-drawing-overlay" aria-label={`第 ${stage} 题图形作答`}>
-      <div className="review-admin-drawing-overlay-label">题目 SVG 与患者作答叠加</div>
+      <div className="review-admin-drawing-overlay-label">患者作答</div>
       <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`第 ${stage} 题：${title}`}>
         <rect width={width} height={height} fill="#ffffff" />
         <image

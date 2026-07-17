@@ -140,12 +140,9 @@ export function useStreamRecorder() {
 
       try {
         const wsToken = token || localStorage.getItem(AUTH_TOKEN_KEY) || "";
-        const wsUrlWithAuth = wsUrl.includes("?")
-          ? `${wsUrl}&token=${encodeURIComponent(wsToken)}`
-          : `${wsUrl}?token=${encodeURIComponent(wsToken)}`;
         setState((prev) => ({
           ...prev,
-          debugUrl: wsUrlWithAuth,
+          debugUrl: wsUrl,
           debugHasToken: Boolean(wsToken),
         }));
 
@@ -178,12 +175,13 @@ export function useStreamRecorder() {
         processorRef.current = processor;
         chunkBufRef.current = new Float32Array(0);
 
-        const ws = new WebSocket(wsUrlWithAuth);
+        const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
         ws.binaryType = "arraybuffer";
 
         ws.onopen = () => {
           if (gen !== connectionGenRef.current) return;
+          ws.send(JSON.stringify({ type: "start", token: wsToken }));
           // Resume AudioContext — Chrome requires explicit resume after user gesture
           audioCtx.resume().then(() => {
             if (gen !== connectionGenRef.current) return;
@@ -208,7 +206,7 @@ export function useStreamRecorder() {
             ...prev,
             status: "recording",
             error: null,
-            debugUrl: wsUrlWithAuth,
+            debugUrl: wsUrl,
             debugHasToken: Boolean(wsToken),
           }));
         };

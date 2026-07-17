@@ -6,26 +6,26 @@
 
 每一项改动完成后都必须满足对应的验收标准。若任一标准失败，停止后续发布动作并回到该项修复。
 
-## 1. API 代理与 Pages Function
+## 1. API 直连与 Nginx
 
 ### 改动
 
-- 在 Vite 开发代理和 Pages Function 白名单中同时维护全部后端一级 API 前缀。
+- 在 Vite 开发代理和 Nginx 正则中同时维护全部后端一级 API 前缀。
 - 补齐 `companion` 和 `companion-audio`。
-- `BACKEND_ORIGIN` 缺失或无效时返回 502，不得回退到任何裸 IP、ngrok 或临时 Tunnel 地址。
+- 生产构建通过 `VITE_API_BASE` 直连腾讯云 HTTPS，不得回退 Pages Function、ngrok 或临时 Tunnel。
 
 ### 验收标准
 
-- Vite 与 Function 的前缀集合完全相同。
+- Vite 与 Nginx 的前缀集合覆盖相同的后端路由。
 - 后端路由使用的 `/companion/proactive` 与 `/companion-audio/...` 均会被代理。
-- 前端生产构建产物和源码中不包含腾讯云裸 IP、ngrok、trycloudflare、sslip.io、nip.io。
-- Function 源码可被 TypeScript 检查。
+- 前端生产构建只包含受信任的腾讯云 HTTPS/WSS 地址，不包含 ngrok、trycloudflare、sslip.io 或 nip.io。
+- Pages 部署不包含 Functions bundle。
 
 ## 2. Git 保护与运行边界
 
 ### 改动
 
-- 跟踪 `frontend/functions/[[path]].ts`，忽略 `frontend/.wrangler/`。
+- 删除 `frontend/functions/[[path]].ts`，忽略 `frontend/.wrangler/`。
 - 扩展忽略规则，保护任意位置的 `.secrets/`、SQLite 数据库和运行时敏感数据。
 - 保留评测题库中的受控音频资源，不使用全局音频扩展名忽略规则。
 
@@ -33,7 +33,7 @@
 
 - `git check-ignore` 确认 `.env`、`.secrets/`、SQLite、`backend/data/`、`.wrangler/` 均被忽略。
 - `git ls-files` 不包含运行时数据库、患者数据、密钥目录、构建产物或 Wrangler 状态。
-- Pages Function 是唯一应提交的 Function 源文件，不混入 Wrangler 状态。
+- 仓库不包含 Pages Function 源文件，也不混入 Wrangler 状态。
 
 ## 3. 本机启动与文档
 
@@ -88,8 +88,11 @@
 ```bash
 sudo systemctl is-active voice-chat
 curl -sS http://127.0.0.1:8001/health
+curl -fsS https://110.40.192.156/health
 sudo nginx -t
 sudo journalctl -u voice-chat -n 50 --no-pager
+sudo systemctl is-enabled cloudflared-quick-http2
+sudo systemctl is-active cloudflared-quick-http2
 ```
 
-Cloudflare Pages 发布前，在控制台确认 `BACKEND_ORIGIN` Secret 已配置为当前可达的 HTTPS 后端入口；不得在源码、日志或对话中展示其值。
+Cloudflare Pages 发布只允许静态文件，Wrangler 应显示没有 Functions 路由。`cloudflared-quick-http2` 应保持 `disabled` 和 `inactive`。

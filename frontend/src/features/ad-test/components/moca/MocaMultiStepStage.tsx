@@ -14,6 +14,7 @@ import type {
   TestStage,
 } from "@features/ad-test/types/adTest";
 import {
+  registerMocaNavigationDiscardHandler,
   registerTransientAudioTransitionHandler,
   subscribeDebugPauseRecording,
   subscribeTransientAudioStop,
@@ -50,6 +51,7 @@ type MocaMultiStepStageProps = {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
+  onMocaUnitChange?: (unitId: string) => void;
   disabled?: boolean;
   serialSevensDirective?: {
     token: number;
@@ -68,6 +70,7 @@ export default function MocaMultiStepStage({
   onAutoPlayHandled,
   onAudioReady,
   onRecordingStateChange,
+  onMocaUnitChange,
   disabled = false,
   serialSevensDirective,
 }: MocaMultiStepStageProps) {
@@ -87,6 +90,8 @@ export default function MocaMultiStepStage({
   const clickStartTimeRef = useRef<number>(0);
   const clickTimestampsRef = useRef<number[]>([]);
   const serialTimeoutRef = useRef<number | null>(null);
+  const tapFlashTimerRef = useRef<number | null>(null);
+  const clickRequestControllerRef = useRef<AbortController | null>(null);
   const serialTranscriptSegmentsRef = useRef<string[]>([]);
   const serialHeardNumbersRef = useRef<number[]>([]);
   const serialHintGivenRef = useRef(false);
@@ -117,6 +122,16 @@ export default function MocaMultiStepStage({
     dismissAudioAutoplayBlocked,
     notifyAudioAutoplayBlocked,
   } = useCompatibility();
+
+  useEffect(() => {
+    const unitId =
+      stage === 6
+        ? `6-attention-${stepIndex + 1}`
+        : stage === 7
+          ? `7-repetition-${stepIndex + 1}`
+          : "";
+    if (unitId) onMocaUnitChange?.(unitId);
+  }, [onMocaUnitChange, stage, stepIndex]);
 
   const beginActivity = useCallback(() => {
     activityTokenRef.current += 1;
@@ -338,8 +353,16 @@ export default function MocaMultiStepStage({
   }
 
   async function debugPauseRecording() {
+    beginActivity();
+    transitionInProgressRef.current = true;
     clearSerialTimeout();
     serialActionLockRef.current = true;
+    clickRequestControllerRef.current?.abort();
+    clickRequestControllerRef.current = null;
+    if (tapFlashTimerRef.current !== null) {
+      window.clearTimeout(tapFlashTimerRef.current);
+      tapFlashTimerRef.current = null;
+    }
     stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
     stepAudioTimerRef.current = [];
     stopTransientAudioPlayback();
@@ -420,7 +443,14 @@ export default function MocaMultiStepStage({
 
   useEffect(() => {
     return subscribeDebugPauseRecording(() => {
-      void debugPauseRecording();
+      return debugPauseRecording();
+    });
+  });
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() => {
+      return debugPauseRecording();
     });
   });
 
@@ -497,6 +527,12 @@ export default function MocaMultiStepStage({
       beginActivity();
       transitionInProgressRef.current = true;
       clearSerialTimeout();
+      clickRequestControllerRef.current?.abort();
+      clickRequestControllerRef.current = null;
+      if (tapFlashTimerRef.current !== null) {
+        window.clearTimeout(tapFlashTimerRef.current);
+        tapFlashTimerRef.current = null;
+      }
       stopCurrentAudio();
       stepAudioTimerRef.current.forEach((id) => window.clearTimeout(id));
       cancelFlow();
@@ -616,11 +652,18 @@ export default function MocaMultiStepStage({
     const elapsed = (performance.now() - clickStartTimeRef.current) / 1000;
     clickTimestampsRef.current = [...clickTimestampsRef.current, elapsed];
     setTapFlash(true);
-    window.setTimeout(() => setTapFlash(false), 120);
+    if (tapFlashTimerRef.current !== null) {
+      window.clearTimeout(tapFlashTimerRef.current);
+    }
+    tapFlashTimerRef.current = window.setTimeout(() => {
+      tapFlashTimerRef.current = null;
+      setTapFlash(false);
+    }, 120);
   }
 
   async function handleClickComplete() {
     if (isSubmittingStep) return;
+    const activityToken = activityTokenRef.current;
 
     stopTransientAudioPlayback();
     stopCurrentAudio();
@@ -629,21 +672,30 @@ export default function MocaMultiStepStage({
     setIsSubmittingStep(true);
     setErrorMessage("");
 
+    const requestController = new AbortController();
+    clickRequestControllerRef.current?.abort();
+    clickRequestControllerRef.current = requestController;
     try {
       await reportClick({
         clicked: `moca_vigilance_ts:${clickTimestampsRef.current
           .map((value) => value.toFixed(3))
           .join(",")}`,
         stage,
-      });
+      }, requestController.signal);
+      if (!isActivityCurrent(activityToken)) return;
       setIsSubmittingStep(false);
       setIsWaitingNext(false);
       if (!isLastStep) {
         setStepIndex((prev) => prev + 1);
       }
     } catch (error) {
+      if (!isActivityCurrent(activityToken) || requestController.signal.aborted) return;
       setIsSubmittingStep(false);
       setErrorMessage(error instanceof Error ? error.message : "点击结果提交失败，请重试。");
+    } finally {
+      if (clickRequestControllerRef.current === requestController) {
+        clickRequestControllerRef.current = null;
+      }
     }
   }
 
@@ -666,8 +718,13 @@ export default function MocaMultiStepStage({
     transcriptOverride: string = ""
   ) {
     if (serialActionLockRef.current) return;
+    const activityToken = activityTokenRef.current;
     serialActionLockRef.current = true;
     const saucFinalTranscript = await stopDualRecorders(stopReason, true);
+    if (!isActivityCurrent(activityToken)) {
+      rawRecorder.clear();
+      return;
+    }
     const finalTranscript = getCurrentSerialTranscript(
       transcriptOverride || saucFinalTranscript
     );
@@ -691,8 +748,13 @@ export default function MocaMultiStepStage({
 
   async function handleRealtimeVoiceStop() {
     if (!isDualRecording || isSubmittingStep) return;
+    const activityToken = activityTokenRef.current;
     setIsSubmittingStep(true);
     const transcript = await stopDualRecorders("manual_stop", true);
+    if (!isActivityCurrent(activityToken)) {
+      rawRecorder.clear();
+      return;
+    }
     const audioBlob = rawRecorder.getMergedBlob();
     rawRecorder.clear();
     await handleRecordingComplete(audioBlob, transcript, "sauc_realtime");

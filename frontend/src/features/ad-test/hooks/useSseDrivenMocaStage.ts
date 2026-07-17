@@ -4,11 +4,14 @@ import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 import { preheatAudioUrls } from "@shared/audio/preheatedAudio";
 import type { AsrStatus } from "@shared/asr/useStreamAsr";
+import { createMocaNavigationResourceScope } from "@shared/audio/mocaNavigationDiscard";
 import {
+  registerMocaNavigationDiscardHandler,
   registerTransientAudioTransitionHandler,
   subscribeDebugPauseRecording,
 } from "@shared/audio/transientAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
+import { getStreamingHttpCandidateUrls } from "@shared/streamingOrigin";
 
 type RecordingState = { isRecording: boolean; secondsLeft: number | null };
 type RuntimePhase = "booting" | "playing" | "listening" | "thinking" | "done";
@@ -121,18 +124,32 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   useEffect(() => {
     optionsRef.current = options;
   }, [options]);
+  const recorderStartTokenRef = useRef(0);
+  const navigationActivityScopeRef = useRef(createMocaNavigationResourceScope());
+  const navigationActivityRef = useRef(
+    navigationActivityScopeRef.current.captureActivity()
+  );
+  const navigationDiscardedRef = useRef(false);
 
   const recorder = useAudioRecorder({
     autoStopOnSilence: options.recorderOptions?.autoStopOnSilence ?? true,
     silenceMs: options.recorderOptions?.silenceMs ?? 1200,
     minRecordingMs: options.recorderOptions?.minRecordingMs ?? 600,
-    onStreamReady: (stream) => {
+    onStreamReady: async (stream) => {
       const onRecorderStreamStart = optionsRef.current.onRecorderStreamStart;
       if (!onRecorderStreamStart) return;
+      const activity = navigationActivityScopeRef.current.captureActivity();
+      const startToken = recorderStartTokenRef.current;
       const asrStream = new MediaStream(
         stream.getTracks().map((track) => track.clone())
       );
-      return onRecorderStreamStart(asrStream);
+      await onRecorderStreamStart(asrStream);
+      if (
+        startToken !== recorderStartTokenRef.current ||
+        !navigationActivityScopeRef.current.isActivityCurrent(activity)
+      ) {
+        asrStream.getTracks().forEach((track) => track.stop());
+      }
     },
     onStreamStopped: async () => {
       await optionsRef.current.onRecorderStreamStop?.();
@@ -165,7 +182,6 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   const discardNextBlobRef = useRef(false);
   const pendingStopAfterSubmitRef = useRef(false);
   const skipPendingStartRecordingRef = useRef(false);
-  const recorderStartTokenRef = useRef(0);
   const recorderStatusRef = useRef(recorder.status);
   const secondsLeftRef = useRef<number | null>(null);
   const pendingAudioFilesRef = useRef<string[]>([]);
@@ -178,6 +194,38 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   const initialAudioPreheatedRef = useRef(false);
   const pendingSubmissionRef = useRef<PendingSubmission | null>(null);
   const submitPendingRef = useRef<SubmitPending>(async () => {});
+  const connectingEventSourcesRef = useRef(new Set<EventSource>());
+  const reconnectTimerKeyRef = useRef(Symbol("sse-reconnect"));
+  const stopAfterSubmitTimerKeyRef = useRef(Symbol("stop-after-submit"));
+
+  const isActivityCurrent = useCallback(
+    (activity: number) =>
+      mountedRef.current &&
+      !navigationDiscardedRef.current &&
+      navigationActivityScopeRef.current.isActivityCurrent(activity),
+    []
+  );
+
+  const fetchForActivity = useCallback(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const controller =
+        navigationActivityScopeRef.current.createAbortController();
+      const inputSignal = init?.signal;
+      const abortFromInput = () => controller.abort();
+      if (inputSignal?.aborted) {
+        controller.abort();
+      } else {
+        inputSignal?.addEventListener("abort", abortFromInput, { once: true });
+      }
+      try {
+        return await fetch(input, { ...init, signal: controller.signal });
+      } finally {
+        inputSignal?.removeEventListener("abort", abortFromInput);
+        navigationActivityScopeRef.current.releaseAbortController(controller);
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (initialAudioPreheatedRef.current) return;
@@ -236,17 +284,21 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     if (useAuthorizationHeader) {
       headers.Authorization = `Bearer ${readToken()}`;
     }
-    return fetch(useAuthorizationHeader ? path : appendToken(path), {
+    return fetchForActivity(useAuthorizationHeader ? path : appendToken(path), {
       method: "POST",
       headers,
       body: body ?? undefined,
       signal,
     });
-  }, []);
+  }, [fetchForActivity]);
 
   const postWithTimeout = useCallback(async (path: string, body: FormData) => {
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), AUDIO_SUBMIT_TIMEOUT_MS);
+    navigationActivityScopeRef.current.trackTimer(controller, () => {
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    });
     try {
       return await post(path, body, undefined, controller.signal);
     } catch (error) {
@@ -256,27 +308,34 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       throw error;
     } finally {
       window.clearTimeout(timeoutId);
+      navigationActivityScopeRef.current.releaseTimer(controller);
     }
   }, [post]);
 
   const postWithAuthorization = useCallback(async (path: string) => {
-    return fetch(path, {
+    return fetchForActivity(path, {
       method: "POST",
       headers: { Authorization: `Bearer ${readToken()}` },
     });
-  }, []);
+  }, [fetchForActivity]);
 
   const postStopStage = useCallback(
     async (path: string) => {
+      const activity = navigationActivityScopeRef.current.captureActivity();
       const response = await post(path);
+      if (!isActivityCurrent(activity)) return;
       if (response.ok) {
-        dispatchResponseFallbackEvents(await response.json().catch(() => null));
+        const payload = await response.json().catch(() => null);
+        if (!isActivityCurrent(activity)) return;
+        dispatchResponseFallbackEvents(payload);
       }
     },
-    [dispatchResponseFallbackEvents, post]
+    [dispatchResponseFallbackEvents, isActivityCurrent, post]
   );
 
   const submitPending = useCallback(async (submission: PendingSubmission, recovery: boolean) => {
+    const activity = navigationActivityScopeRef.current.captureActivity();
+    if (!isActivityCurrent(activity)) return;
     isSubmittingRef.current = true;
     setSubmissionError("");
     setPhase("thinking");
@@ -286,6 +345,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     if (!recovery && submission.audioBlob) {
       formData.append("audio", submission.audioBlob, optionsRef.current.audioFileName);
       const transcript = (await optionsRef.current.getRealtimeTranscript?.())?.trim();
+      if (!isActivityCurrent(activity)) return;
       if (optionsRef.current.realtimeTranscriptSource) {
         formData.append("transcriptSource", "sauc_realtime");
         formData.append("text", transcript || "");
@@ -300,6 +360,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
         recovery && recoveryPath ? recoveryPath : optionsRef.current.submitPath,
         formData
       );
+      if (!isActivityCurrent(activity)) return;
       if (!response.ok) {
         throw new Error(`音频提交失败（${response.status}）。`);
       }
@@ -309,6 +370,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       } catch {
         throw new Error("音频提交返回了无法识别的响应。");
       }
+      if (!isActivityCurrent(activity)) return;
 
       if (payload.retry) {
         pendingStopAfterSubmitRef.current = false;
@@ -320,6 +382,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       }
 
       dispatchResponseFallbackEvents(payload);
+      if (!isActivityCurrent(activity)) return;
       notifyTranscript(payload.transcript);
       if (payload.asr_status === "failed") {
         setLatestTranscript("音频识别失败，系统已按未识别作答继续流程。");
@@ -337,8 +400,10 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       if (pendingStopAfterSubmitRef.current && optionsRef.current.stopPath) {
         pendingStopAfterSubmitRef.current = false;
         await postStopStage(optionsRef.current.stopPath);
+        if (!isActivityCurrent(activity)) return;
       }
     } catch (error) {
+      if (!isActivityCurrent(activity)) return;
       isSubmittingRef.current = false;
       const message = error instanceof Error ? error.message : "音频提交失败。";
       setSubmissionError(message);
@@ -346,7 +411,14 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       setPhase("listening");
       notifyRecordingState({ isRecording: false, secondsLeft: null });
     }
-  }, [dispatchResponseFallbackEvents, notifyRecordingState, notifyTranscript, postStopStage, postWithTimeout]);
+  }, [
+    dispatchResponseFallbackEvents,
+    isActivityCurrent,
+    notifyRecordingState,
+    notifyTranscript,
+    postStopStage,
+    postWithTimeout,
+  ]);
   submitPendingRef.current = submitPending;
 
   const postEmptySubmit = useCallback(async () => {
@@ -386,6 +458,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   }, [clearTimers, notifyRecordingState, postEmptySubmit]);
 
   const stopAfterCurrentRecording = useCallback(async () => {
+    const activity = navigationActivityScopeRef.current.captureActivity();
     const stopPath = optionsRef.current.stopPath;
     if (!stopPath) return;
     if (recorderStatusRef.current !== "recording") {
@@ -395,17 +468,27 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     pendingStopAfterSubmitRef.current = true;
     skipPendingStartRecordingRef.current = true;
     await recorderRef.current.stop();
-    window.setTimeout(() => {
+    if (!isActivityCurrent(activity)) return;
+    const timerId = window.setTimeout(() => {
+      navigationActivityScopeRef.current.releaseTimer(
+        stopAfterSubmitTimerKeyRef.current
+      );
+      if (!isActivityCurrent(activity)) return;
       if (!pendingStopAfterSubmitRef.current) return;
       if (recorderStatusRef.current === "recording") return;
       pendingStopAfterSubmitRef.current = false;
       recorderRef.current.reset();
       void postStopStage(stopPath);
     }, 0);
-  }, [postStopStage]);
+    navigationActivityScopeRef.current.trackTimer(
+      stopAfterSubmitTimerKeyRef.current,
+      () => window.clearTimeout(timerId)
+    );
+  }, [isActivityCurrent, postStopStage]);
 
   const startCountdown = useCallback(
     (timeoutSeconds: number | null) => {
+      const activity = navigationActivityScopeRef.current.captureActivity();
       if (!timeoutSeconds) {
         updateSecondsLeft(null);
         return;
@@ -413,6 +496,10 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       const endAt = Date.now() + timeoutSeconds * 1000;
       updateSecondsLeft(timeoutSeconds);
       countdownTimerRef.current = window.setInterval(() => {
+        if (!isActivityCurrent(activity)) {
+          clearTimers();
+          return;
+        }
         const remaining = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
         updateSecondsLeft(remaining);
         notifyRecordingState({
@@ -428,13 +515,25 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
         }
       }, 200);
     },
-    [clearTimers, notifyRecordingState, stopAfterCurrentRecording, submitTimeout, updateSecondsLeft]
+    [
+      clearTimers,
+      isActivityCurrent,
+      notifyRecordingState,
+      stopAfterCurrentRecording,
+      submitTimeout,
+      updateSecondsLeft,
+    ]
   );
 
   const startFreeSilenceWatcher = useCallback(() => {
+    const activity = navigationActivityScopeRef.current.captureActivity();
     freeSilenceActiveRef.current = true;
     freeLastActivityAtRef.current = Date.now();
     freeSilenceTimerRef.current = window.setInterval(() => {
+      if (!isActivityCurrent(activity)) {
+        clearTimers();
+        return;
+      }
       if (
         freeLastActivityAtRef.current != null &&
         Date.now() - freeLastActivityAtRef.current < FREE_SILENCE_TIMEOUT_MS
@@ -444,10 +543,11 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       clearTimers();
       void stopAfterCurrentRecording();
     }, 200);
-  }, [clearTimers, stopAfterCurrentRecording]);
+  }, [clearTimers, isActivityCurrent, stopAfterCurrentRecording]);
 
   const startRecorder = useCallback(async (payload: SsePayload) => {
     if (optionsRef.current.disabled) return;
+    const activity = navigationActivityScopeRef.current.captureActivity();
     const startToken = ++recorderStartTokenRef.current;
     const currentRecorder = recorderRef.current;
     const timeoutSeconds = getTimeoutSeconds(
@@ -473,8 +573,11 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       currentRecorder.reset();
     }
     await currentRecorder.start();
-    if (startToken !== recorderStartTokenRef.current) {
-      await currentRecorder.stop();
+    if (
+      startToken !== recorderStartTokenRef.current ||
+      !isActivityCurrent(activity)
+    ) {
+      await currentRecorder.discard();
       currentRecorder.reset();
       return;
     }
@@ -491,10 +594,17 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     } else {
       startCountdown(timeoutSeconds);
     }
-  }, [notifyRecordingState, startCountdown, startFreeSilenceWatcher]);
+  }, [
+    isActivityCurrent,
+    notifyRecordingState,
+    startCountdown,
+    startFreeSilenceWatcher,
+  ]);
 
   const playAudioSequence = useCallback(
     async (files: string[], audioId: string | null = null) => {
+      const activity = navigationActivityScopeRef.current.captureActivity();
+      if (!isActivityCurrent(activity)) return false;
       pendingAudioFilesRef.current = files;
       pendingAudioIdRef.current = audioId;
       audioPlaybackBlockedRef.current = false;
@@ -505,6 +615,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
         discardNextBlobRef.current = true;
       }
       await recorderRef.current.stop();
+      if (!isActivityCurrent(activity)) return false;
       recorderRef.current.reset();
       setPhase("playing");
       notifyRecordingState({ isRecording: false, secondsLeft: null });
@@ -514,12 +625,16 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       let objectUrl: string | null = null;
       try {
         if (audioId && protectedAudioPath) {
-          const response = await fetch(protectedAudioPath(audioId), {
+          const response = await fetchForActivity(protectedAudioPath(audioId), {
             headers: { Authorization: `Bearer ${readToken()}` },
           });
+          if (!isActivityCurrent(activity)) return false;
           if (!response.ok) throw new Error(`Protected audio failed: ${response.status}`);
-          objectUrl = URL.createObjectURL(await response.blob());
+          const audioBlob = await response.blob();
+          if (!isActivityCurrent(activity)) return false;
+          objectUrl = URL.createObjectURL(audioBlob);
           await preheatAudioUrls([objectUrl]);
+          if (!isActivityCurrent(activity)) return false;
           sourceUrls.push(objectUrl);
         } else {
           const getAudioUrl = optionsRef.current.getAudioUrl;
@@ -531,14 +646,21 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
         const played = await new Promise<boolean>((resolve) => {
           playExclusiveAudioUrl(url, {
             unlockAudio,
-            onStarted: () => dismissAudioAutoplayBlocked(),
+            onStarted: () => {
+              if (isActivityCurrent(activity)) {
+                dismissAudioAutoplayBlocked();
+              }
+            },
             onEnded: () => resolve(true),
             onError: () => {
-              notifyAudioAutoplayBlocked();
+              if (isActivityCurrent(activity)) {
+                notifyAudioAutoplayBlocked();
+              }
               resolve(false);
             },
           });
         });
+        if (!isActivityCurrent(activity)) return false;
         if (!played) {
           audioPlaybackBlockedRef.current = true;
           setAudioPlaybackError("引导音频未播放，请检查网络或音量后重播当前提示语。");
@@ -546,6 +668,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
         }
       }
       } catch {
+        if (!isActivityCurrent(activity)) return false;
         audioPlaybackBlockedRef.current = true;
         notifyAudioAutoplayBlocked();
         setAudioPlaybackError("Audio playback unavailable. Please replay the current prompt.");
@@ -562,14 +685,19 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
           })()
         : undefined;
       const response = await post(optionsRef.current.audioDonePath, body);
+      if (!isActivityCurrent(activity)) return false;
       if (response.ok) {
-        dispatchResponseFallbackEvents(await response.json().catch(() => null));
+        const payload = await response.json().catch(() => null);
+        if (!isActivityCurrent(activity)) return false;
+        dispatchResponseFallbackEvents(payload);
       }
       return true;
     },
     [
       clearTimers,
       dispatchResponseFallbackEvents,
+      fetchForActivity,
+      isActivityCurrent,
       notifyRecordingState,
       post,
       unlockAudio,
@@ -580,7 +708,11 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
 
   const dispatchSseEvent = useCallback(
     (payload: SsePayload) => {
-      if (!mountedRef.current) return;
+      if (
+        !isActivityCurrent(navigationActivityRef.current)
+      ) {
+        return;
+      }
       const eventType = typeof payload.type === "string" ? payload.type : "";
 
       if (eventType === "play_audio") {
@@ -629,7 +761,13 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
 
       optionsRef.current.customEvents?.[eventType]?.(payload);
     },
-    [clearTimers, notifyRecordingState, playAudioSequence, startRecorder]
+    [
+      clearTimers,
+      isActivityCurrent,
+      notifyRecordingState,
+      playAudioSequence,
+      startRecorder,
+    ]
   );
   dispatchSseEventRef.current = dispatchSseEvent;
 
@@ -644,6 +782,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   }, [playAudioSequence]);
 
   const terminateStage = useCallback(async () => {
+    const activity = navigationActivityScopeRef.current.captureActivity();
     const stopPath = optionsRef.current.stopPath;
     if (!stopPath) return;
     clearTimers();
@@ -653,74 +792,177 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     notifyRecordingState({ isRecording: false, secondsLeft: null });
     if (recorderStatusRef.current === "recording") {
       await recorderRef.current.stop();
+      if (!isActivityCurrent(activity)) return;
       recorderRef.current.reset();
     }
     await postStopStage(stopPath);
-  }, [clearTimers, notifyRecordingState, postStopStage]);
+  }, [clearTimers, isActivityCurrent, notifyRecordingState, postStopStage]);
 
-  const requestStreamTicket = useCallback(async () => {
+  const requestStreamTicket = useCallback(async (activity: number) => {
     const path = optionsRef.current.streamTicketPath;
     if (!path) return null;
-    const response = await fetch(path, {
+    const response = await fetchForActivity(path, {
       method: "POST",
       headers: { Authorization: `Bearer ${readToken()}` },
     });
+    if (!isActivityCurrent(activity)) return null;
     if (!response.ok) throw new Error(`SSE ticket failed: ${response.status}`);
     const payload = (await response.json()) as { ticket?: string };
+    if (!isActivityCurrent(activity)) return null;
     if (!payload.ticket) throw new Error("SSE ticket missing");
     return payload.ticket;
-  }, []);
+  }, [fetchForActivity, isActivityCurrent]);
+
+  const scheduleReconnect = useCallback((activity: number) => {
+    if (!isActivityCurrent(activity) || reconnectingRef.current) return;
+    reconnectingRef.current = true;
+    const timerId = window.setTimeout(() => {
+      navigationActivityScopeRef.current.releaseTimer(
+        reconnectTimerKeyRef.current
+      );
+      if (!isActivityCurrent(activity)) return;
+      reconnectingRef.current = false;
+      reconnectSseRef.current();
+    }, 500);
+    navigationActivityScopeRef.current.trackTimer(
+      reconnectTimerKeyRef.current,
+      () => {
+        window.clearTimeout(timerId);
+        reconnectingRef.current = false;
+      }
+    );
+  }, [isActivityCurrent]);
 
   const connectSse = useCallback(async (shouldResume: boolean) => {
-    const ticket = await requestStreamTicket();
+    const activity = navigationActivityScopeRef.current.captureActivity();
+    const ticket = await requestStreamTicket(activity);
+    if (!isActivityCurrent(activity)) return;
     const streamPath = ticket
       ? `${optionsRef.current.streamPath}?ticket=${encodeURIComponent(ticket)}`
       : appendToken(optionsRef.current.streamPath);
-    const eventSource = new EventSource(streamPath);
-    sseRef.current = eventSource;
+    const streamCandidates = getStreamingHttpCandidateUrls(streamPath);
+    const connectionController =
+      navigationActivityScopeRef.current.createAbortController();
 
-    await new Promise<void>((resolve, reject) => {
-      let settled = false;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        let settled = false;
+        let candidateIndex = 0;
 
-      eventSource.onopen = () => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
+        const closeCandidate = (eventSource: EventSource) => {
+          navigationActivityScopeRef.current.releaseTimer(eventSource);
+          connectingEventSourcesRef.current.delete(eventSource);
+          eventSource.close();
+        };
+        const abortConnection = () => {
+          if (settled) return;
+          settled = true;
+          for (const eventSource of connectingEventSourcesRef.current) {
+            closeCandidate(eventSource);
+          }
+          sseRef.current = null;
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        connectionController.signal.addEventListener("abort", abortConnection, {
+          once: true,
+        });
 
-      eventSource.onerror = () => {
-        if (!settled) {
+        const tryNextCandidate = (eventSource: EventSource) => {
+          closeCandidate(eventSource);
+          if (
+            settled ||
+            connectionController.signal.aborted ||
+            !isActivityCurrent(activity)
+          ) {
+            return;
+          }
+          candidateIndex += 1;
+          if (candidateIndex < streamCandidates.length) {
+            connectCandidate();
+            return;
+          }
+          sseRef.current = null;
           settled = true;
           reject(new Error(`SSE failed: ${optionsRef.current.streamPath}`));
-          return;
-        }
-        if (!optionsRef.current.streamTicketPath || reconnectingRef.current) return;
-        reconnectingRef.current = true;
-        eventSource.close();
-        window.setTimeout(() => {
-          reconnectingRef.current = false;
-          reconnectSseRef.current();
-        }, 500);
-      };
+        };
 
-      eventSource.addEventListener("play_audio", (raw) => {
-        dispatchSseEvent(parseSsePayload(raw as MessageEvent<string>));
+        const connectCandidate = () => {
+          if (
+            connectionController.signal.aborted ||
+            !isActivityCurrent(activity)
+          ) {
+            abortConnection();
+            return;
+          }
+          const eventSource = new EventSource(streamCandidates[candidateIndex]);
+          connectingEventSourcesRef.current.add(eventSource);
+          sseRef.current = eventSource;
+          const timeoutId = window.setTimeout(() => {
+            navigationActivityScopeRef.current.releaseTimer(eventSource);
+            if (settled || sseRef.current !== eventSource) return;
+            tryNextCandidate(eventSource);
+          }, 8_000);
+          navigationActivityScopeRef.current.trackTimer(eventSource, () => {
+            window.clearTimeout(timeoutId);
+            eventSource.close();
+          });
+
+          eventSource.onopen = () => {
+            if (
+              settled ||
+              sseRef.current !== eventSource ||
+              !isActivityCurrent(activity)
+            ) {
+              closeCandidate(eventSource);
+              return;
+            }
+            navigationActivityScopeRef.current.releaseTimer(eventSource);
+            connectingEventSourcesRef.current.delete(eventSource);
+            settled = true;
+            connectionController.signal.removeEventListener(
+              "abort",
+              abortConnection
+            );
+            resolve();
+          };
+
+          eventSource.onerror = () => {
+            if (
+              sseRef.current !== eventSource ||
+              !isActivityCurrent(activity)
+            ) {
+              closeCandidate(eventSource);
+              return;
+            }
+            if (!settled) {
+              tryNextCandidate(eventSource);
+              return;
+            }
+            if (!optionsRef.current.streamTicketPath) return;
+            eventSource.close();
+            scheduleReconnect(activity);
+          };
+
+          const dispatchIfCurrent = (raw: Event) => {
+            if (!isActivityCurrent(activity)) return;
+            dispatchSseEvent(parseSsePayload(raw as MessageEvent<string>));
+          };
+          eventSource.addEventListener("play_audio", dispatchIfCurrent);
+          eventSource.addEventListener("start_recording", dispatchIfCurrent);
+          eventSource.addEventListener("task_complete", dispatchIfCurrent);
+          for (const eventName of Object.keys(optionsRef.current.customEvents ?? {})) {
+            eventSource.addEventListener(eventName, dispatchIfCurrent);
+          }
+        };
+
+        connectCandidate();
       });
-
-      eventSource.addEventListener("start_recording", (raw) => {
-        dispatchSseEvent(parseSsePayload(raw as MessageEvent<string>));
-      });
-
-      eventSource.addEventListener("task_complete", (raw) => {
-        dispatchSseEvent(parseSsePayload(raw as MessageEvent<string>));
-      });
-
-      for (const eventName of Object.keys(optionsRef.current.customEvents ?? {})) {
-        eventSource.addEventListener(eventName, (raw) => {
-          dispatchSseEvent(parseSsePayload(raw as MessageEvent<string>));
-        });
-      }
-    });
+    } finally {
+      navigationActivityScopeRef.current.releaseAbortController(
+        connectionController
+      );
+    }
+    if (!isActivityCurrent(activity)) return;
     const resumePath = optionsRef.current.resumePath;
     if (
       shouldResume &&
@@ -728,42 +970,101 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
       (optionsRef.current.resumeBeforeInit !== false || hasInitializedSessionRef.current)
     ) {
       const response = await postWithAuthorization(resumePath);
+      if (!isActivityCurrent(activity)) return;
       if (!response.ok) throw new Error(`SSE resume failed: ${response.status}`);
-      dispatchResponseFallbackEvents(await response.json().catch(() => null));
+      const payload = await response.json().catch(() => null);
+      if (!isActivityCurrent(activity)) return;
+      dispatchResponseFallbackEvents(payload);
     }
-  }, [dispatchSseEvent, postWithAuthorization, requestStreamTicket]);
+  }, [
+    dispatchResponseFallbackEvents,
+    dispatchSseEvent,
+    isActivityCurrent,
+    postWithAuthorization,
+    requestStreamTicket,
+    scheduleReconnect,
+  ]);
 
   reconnectSseRef.current = () => {
+    const activity = navigationActivityScopeRef.current.captureActivity();
+    if (!isActivityCurrent(activity)) return;
     void connectSse(true).catch(() => {
-      if (!mountedRef.current || reconnectingRef.current) return;
-      reconnectingRef.current = true;
-      window.setTimeout(() => {
-        reconnectingRef.current = false;
-        reconnectSseRef.current();
-      }, 500);
+      if (!isActivityCurrent(activity)) return;
+      scheduleReconnect(activity);
     });
   };
 
   const bootstrap = useCallback(async () => {
     if (optionsRef.current.disabled || didInitRef.current) return;
+    const activity = navigationActivityScopeRef.current.captureActivity();
     didInitRef.current = true;
     const attempt = ++bootstrapAttemptRef.current;
     void connectSse(false).catch(() => {
-      if (!mountedRef.current || attempt !== bootstrapAttemptRef.current) return;
+      if (
+        !isActivityCurrent(activity) ||
+        attempt !== bootstrapAttemptRef.current
+      ) {
+        return;
+      }
       reconnectSseRef.current();
     });
     const response = await post(optionsRef.current.initPath);
+    if (!isActivityCurrent(activity)) return;
     if (!response.ok) throw new Error(`Stage init failed: ${response.status}`);
     const initPayload = await response.json().catch(() => null);
-    if (!mountedRef.current || attempt !== bootstrapAttemptRef.current) return;
+    if (
+      !isActivityCurrent(activity) ||
+      attempt !== bootstrapAttemptRef.current
+    ) {
+      return;
+    }
     hasInitializedSessionRef.current = true;
     dispatchResponseFallbackEvents(initPayload);
-  }, [connectSse, dispatchResponseFallbackEvents, post]);
+  }, [
+    connectSse,
+    dispatchResponseFallbackEvents,
+    isActivityCurrent,
+    post,
+  ]);
+
+  const discardNavigationActivity = useCallback(async () => {
+    navigationActivityScopeRef.current.invalidate();
+    navigationDiscardedRef.current = true;
+    bootstrapAttemptRef.current += 1;
+    recorderStartTokenRef.current += 1;
+    isSubmittingRef.current = true;
+    discardNextBlobRef.current = true;
+    pendingSubmissionRef.current = null;
+    pendingStopAfterSubmitRef.current = false;
+    skipPendingStartRecordingRef.current = true;
+    pendingAudioFilesRef.current = [];
+    pendingAudioIdRef.current = null;
+    freeLastActivityAtRef.current = null;
+    reconnectingRef.current = false;
+    clearTimers();
+    sseRef.current?.close();
+    sseRef.current = null;
+    for (const eventSource of connectingEventSourcesRef.current) {
+      eventSource.close();
+    }
+    connectingEventSourcesRef.current.clear();
+    setLatestTranscript("");
+    setSubmissionError("");
+    setAudioPlaybackError("");
+    await recorderRef.current.discard();
+    recorderRef.current.reset();
+    recorderStatusRef.current = "idle";
+    notifyRecordingState({ isRecording: false, secondsLeft: null });
+  }, [clearTimers, notifyRecordingState]);
 
   useEffect(() => {
     mountedRef.current = true;
+    navigationDiscardedRef.current = false;
+    navigationActivityRef.current =
+      navigationActivityScopeRef.current.captureActivity();
     return () => {
       mountedRef.current = false;
+      navigationActivityScopeRef.current.invalidate();
       bootstrapAttemptRef.current += 1;
       didInitRef.current = false;
       hasInitializedSessionRef.current = false;
@@ -773,6 +1074,13 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    return registerMocaNavigationDiscardHandler(() =>
+      discardNavigationActivity()
+    );
+  }, [discardNavigationActivity]);
 
   useEffect(() => {
     return () => {
@@ -817,9 +1125,16 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
   useEffect(() => {
     if (!recorder.audioBlob || isSubmittingRef.current) return;
     const audioBlob = recorder.audioBlob;
+    const audioBlobActivity = navigationActivityScopeRef.current.captureActivity();
 
     queueMicrotask(() => {
-      if (recorderRef.current.audioBlob !== audioBlob || isSubmittingRef.current) return;
+      if (
+        !isActivityCurrent(audioBlobActivity) ||
+        recorderRef.current.audioBlob !== audioBlob ||
+        isSubmittingRef.current
+      ) {
+        return;
+      }
 
       if (discardNextBlobRef.current) {
         discardNextBlobRef.current = false;
@@ -840,6 +1155,7 @@ export function useSseDrivenMocaStage(options: UseSseDrivenMocaStageOptions) {
     });
   }, [
     clearTimers,
+    isActivityCurrent,
     notifyRecordingState,
     postEmptySubmit,
     recorder.audioBlob,

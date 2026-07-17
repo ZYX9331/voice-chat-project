@@ -71,6 +71,44 @@ class PasswordUpgradeTests(unittest.TestCase):
         self.assertNotIn("salt", migrated)
         self.assertNotIn("iterations", migrated)
 
+    def test_disabled_user_cannot_login_or_reuse_an_existing_token(self):
+        user = {
+            "id": "disabled-user",
+            "username": "disabled-user",
+            "passwordAlgorithm": "argon2id",
+            "passwordHash": auth_service.hash_password("password"),
+            "role": "admin",
+            "disabled": True,
+        }
+
+        with patch.object(auth_service, "find_user_by_username", return_value=user):
+            self.assertIsNone(auth_service.authenticate_user("disabled-user", "password"))
+        with (
+            patch.object(auth_service, "parse_token", return_value=user["id"]),
+            patch.object(auth_service, "find_user_by_id", return_value=user),
+        ):
+            self.assertIsNone(auth_service.get_user_from_token("existing-token"))
+
+    def test_production_disables_built_in_demo_accounts(self):
+        user = {
+            "id": "u_demo_001",
+            "username": "demo1",
+            "passwordHash": "unused",
+            "role": "admin",
+        }
+
+        with (
+            patch.object(auth_service, "APP_ENV", "production"),
+            patch.object(auth_service, "find_user_by_username", return_value=user),
+        ):
+            self.assertIsNone(auth_service.authenticate_user("demo1", "password"))
+        with (
+            patch.object(auth_service, "APP_ENV", "production"),
+            patch.object(auth_service, "parse_token", return_value=user["id"]),
+            patch.object(auth_service, "find_user_by_id", return_value=user),
+        ):
+            self.assertIsNone(auth_service.get_user_from_token("existing-token"))
+
     def test_password_length_boundaries_and_unicode_are_validated_without_trimming(self):
         self.assertFalse(auth_service.validate_registration_input("user", "a" * 5)[0])
         self.assertTrue(auth_service.validate_registration_input("user", "密" * 6)[0])

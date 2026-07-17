@@ -26,6 +26,8 @@ frontend/.wrangler/
 # Env
 .env
 .env.*
+!frontend/.env.example
+!frontend/.env.production
 
 # Local tooling / assistant memory
 .venv/

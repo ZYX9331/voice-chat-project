@@ -29,6 +29,7 @@ type MocaPlaceholderStageProps = {
     isRecording: boolean;
     secondsLeft: number | null;
   }) => void;
+  onMocaUnitChange?: (unitId: string) => void;
   twoTrials?: boolean;
   disabled?: boolean;
 };
@@ -43,6 +44,7 @@ export default function MocaPlaceholderStage({
   onAudioReady,
   onStageComplete,
   onRecordingStateChange,
+  onMocaUnitChange,
   twoTrials = false,
   disabled = false,
 }: MocaPlaceholderStageProps) {
@@ -52,6 +54,12 @@ export default function MocaPlaceholderStage({
   const { autoStartCount, isPromptBusy, startFlow, cancelFlow } =
     useMocaPromptFlowController();
   const realtimeAsr = useRealtimeAsrRecorderBridge(stage);
+
+  useEffect(() => {
+    if (!twoTrials) return;
+    const activeTrialIndex = Math.min(trialIndex, 1);
+    onMocaUnitChange?.(`5-memory-${activeTrialIndex + 1}`);
+  }, [onMocaUnitChange, trialIndex, twoTrials]);
 
   const trialSequence = useMemo(() => {
     if (!twoTrials) return [];

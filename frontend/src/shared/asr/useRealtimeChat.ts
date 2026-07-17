@@ -1,8 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useStreamAsr } from "@shared/asr/useStreamAsr";
-import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
+import { streamChatWebSocket } from "@features/chat/api/chatApi";
+import type { TextChatStreamPayload } from "@features/chat/api/chatApi";
+import type { StreamEvent } from "@features/chat/types/chat";
 import { resolveAudioUrl } from "@features/chat/utils/chatUtils";
-import { API_BASE } from "@shared/config";
 import { getErrorMessage } from "@shared/errorUtils";
 
 // ---- Types ----
@@ -22,15 +23,6 @@ export type UseRealtimeChatOptions = {
   promptMode?: "screening" | "companion";
   sessionId?: string;
 };
-
-// ---- SSE event types ----
-type SseEvent =
-  | { type: "start"; sessionId: string; sessionTitle: string; transcript: string }
-  | { type: "delta"; content: string }
-  | { type: "audio_segment"; segmentId: string; index: number; encoding: string; audio: string }
-  | { type: "audio_done" }
-  | { type: "done" }
-  | { type: "error"; message: string };
 
 // ---- Hook ----
 
@@ -63,77 +55,39 @@ export function useRealtimeChat(options: UseRealtimeChatOptions) {
     audioQueueRef.current = [];
     stopActiveAudio();
 
-    const token = localStorage.getItem(AUTH_TOKEN_KEY) ?? "";
-    const body: Record<string, unknown> = {
+    const payload: TextChatStreamPayload = {
       text,
       promptMode,
       stage,
     };
-    if (sessionIdRef.current) body.sessionId = sessionIdRef.current;
+    if (sessionIdRef.current) payload.sessionId = sessionIdRef.current;
 
-    runSSE(body, token);
+    runChatStream(payload);
   }
 
-  async function runSSE(body: Record<string, unknown>, token: string) {
+  async function runChatStream(payload: TextChatStreamPayload) {
     try {
-      const res = await fetch(`${API_BASE}/chat/text/stream-tts`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(body),
-      });
-
-      if (!res.ok) {
-        setError(`HTTP ${res.status}`);
-        setStatus("done");
-        return;
-      }
-
-      const reader = res.body?.getReader();
-      if (!reader) return;
-
-      const decoder = new TextDecoder();
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done || cancelledRef.current) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        // Parse SSE events
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        let eventData: Record<string, unknown> | null = null;
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            try {
-              eventData = JSON.parse(line.slice(6));
-              processSSEEvent(eventData as unknown as SseEvent);
-            } catch { /* skip partial JSON */ }
-          }
-        }
-      }
+      await streamChatWebSocket(payload, processStreamEvent);
     } catch (err) {
-      setError(getErrorMessage(err, "SSE 连接失败"));
+      setError(getErrorMessage(err, "WebSocket 连接失败"));
     } finally {
       if (!cancelledRef.current) setStatus("done");
     }
   }
 
-  function processSSEEvent(ev: SseEvent) {
+  function processStreamEvent(ev: StreamEvent) {
     switch (ev.type) {
       case "start":
         if (ev.sessionId) sessionIdRef.current = ev.sessionId;
         break;
       case "delta":
-        setLlmText(ev.content);
+        if (ev.content) setLlmText((current) => current + ev.content);
         break;
       case "audio_segment":
-        audioQueueRef.current.push(ev.audio);
-        playNextInQueue();
+        if (ev.audio) {
+          audioQueueRef.current.push(ev.audio);
+          playNextInQueue();
+        }
         break;
       case "audio_done":
         break;
@@ -141,7 +95,7 @@ export function useRealtimeChat(options: UseRealtimeChatOptions) {
         setStatus("done");
         break;
       case "error":
-        setError(ev.message);
+        setError(ev.message ?? "Unknown model error");
         break;
     }
   }

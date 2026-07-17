@@ -5,6 +5,7 @@ import {
   untrackMediaStream,
   unregisterRecorderAudioContext,
 } from "@shared/audio/exclusiveAudio";
+import { createRecorderObserverLifecycle } from "@shared/audio/recorderObserverLifecycle";
 
 export type RecorderStatus =
   | "idle"
@@ -57,6 +58,15 @@ export function useRecorder(options: UseRecorderOptions = {}) {
   const autoStopTriggeredRef = useRef(false);
   const stopPromiseRef = useRef<Promise<void> | null>(null);
   const stopResolveRef = useRef<(() => void) | null>(null);
+  const startGenerationRef = useRef(0);
+  const discardBlobRef = useRef(false);
+  const observerStopRef = useRef<() => Promise<void>>(async () => {});
+  observerStopRef.current = async () => {
+    await options.onStreamStopped?.();
+  };
+  const observerLifecycleRef = useRef(
+    createRecorderObserverLifecycle(() => observerStopRef.current())
+  );
 
   const resetSilenceState = () => {
     recordingStartedAtRef.current = null;
@@ -182,6 +192,8 @@ export function useRecorder(options: UseRecorderOptions = {}) {
   };
 
   const start = async (deviceId?: string) => {
+    const startGeneration = ++startGenerationRef.current;
+    discardBlobRef.current = false;
     try {
       setErrorMessage("");
       setAudioBlob(null);
@@ -211,6 +223,10 @@ export function useRecorder(options: UseRecorderOptions = {}) {
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (startGeneration !== startGenerationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
 
       streamRef.current = stream;
       trackMediaStream(stream);
@@ -220,6 +236,13 @@ export function useRecorder(options: UseRecorderOptions = {}) {
         await startAudioMeter(stream);
       } catch (meterError) {
         console.warn("[Recorder] Audio meter failed, recording without VU:", meterError);
+      }
+      if (startGeneration !== startGenerationRef.current) {
+        untrackMediaStream(stream);
+        stream.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+        await cleanupAudioMeter();
+        return;
       }
 
       const mimeType = MediaRecorder.isTypeSupported("audio/webm")
@@ -251,11 +274,22 @@ export function useRecorder(options: UseRecorderOptions = {}) {
           }
           streamRef.current = null;
           try {
-            await options.onStreamStopped?.();
+            await observerLifecycleRef.current.stopAfterPendingStart();
           } catch {
             // A realtime observer must never block archival recording teardown.
           }
           resetSilenceState();
+
+          if (
+            discardBlobRef.current ||
+            startGeneration !== startGenerationRef.current
+          ) {
+            discardBlobRef.current = false;
+            setAudioBlob(null);
+            setStatus("idle");
+            resolveStopPromise();
+            return;
+          }
 
           if (blob.size === 0) {
             setStatus("error");
@@ -274,12 +308,20 @@ export function useRecorder(options: UseRecorderOptions = {}) {
       recorder.start();
       recordingStartedAtRef.current = performance.now();
       setStatus("recording");
-      try {
-        void Promise.resolve(options.onStreamReady?.(stream)).catch(() => {});
-      } catch {
-        // A realtime observer must never prevent the archival recorder from starting.
-      }
+      void observerLifecycleRef.current
+        .start(() => options.onStreamReady?.(stream))
+        .catch(() => {});
     } catch (err) {
+      if (startGeneration !== startGenerationRef.current) {
+        void cleanupAudioMeter();
+        if (streamRef.current) {
+          untrackMediaStream(streamRef.current);
+          streamRef.current.getTracks().forEach((track) => track.stop());
+          streamRef.current = null;
+        }
+        resolveStopPromise();
+        return;
+      }
       console.error("[Recorder] getUserMedia failed:", err);
       void cleanupAudioMeter();
       if (streamRef.current) {
@@ -340,6 +382,28 @@ export function useRecorder(options: UseRecorderOptions = {}) {
     return stopPromiseRef.current ?? Promise.resolve();
   };
 
+  const discard = async () => {
+    startGenerationRef.current += 1;
+    discardBlobRef.current = true;
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === "recording") {
+      await stop();
+    } else {
+      await cleanupAudioMeter();
+      if (streamRef.current) {
+        untrackMediaStream(streamRef.current);
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      discardBlobRef.current = false;
+    }
+    await observerLifecycleRef.current.discard();
+    setAudioBlob(null);
+    setErrorMessage("");
+    resetSilenceState();
+    setStatus("idle");
+  };
+
   const reset = () => {
     void cleanupAudioMeter();
     setAudioBlob(null);
@@ -355,6 +419,7 @@ export function useRecorder(options: UseRecorderOptions = {}) {
     inputLevel,
     start,
     stop,
+    discard,
     reset,
   };
 }

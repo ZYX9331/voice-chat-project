@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
@@ -32,6 +33,8 @@ from app.features.audio.service import (
 
 router = APIRouter(prefix="/api/v1/ad-test/abstraction", tags=["abstraction"])
 _sse_queues: dict[str, asyncio.Queue] = {}
+_sse_tickets: dict[str, tuple[str, float]] = {}
+_SSE_TICKET_TTL_SECONDS = 300
 STAGE9_ASR_TIMEOUT_SECONDS = 20
 STAGE9_RESPONSE_TIMEOUT_SECONDS = 15
 STAGE9_CONVERSION_TIMEOUT_SECONDS = 8
@@ -51,8 +54,30 @@ async def _require_user(token: str):
 
 
 async def _require_request_user(token: str | None, authorization: str | None):
-    header_token = (authorization or "").removeprefix("Bearer ").strip()
+    header_value = authorization if isinstance(authorization, str) else ""
+    header_token = header_value.removeprefix("Bearer ").strip()
     return await _require_user(header_token or (token or ""))
+
+
+def issue_sse_ticket(user_id: str) -> tuple[str, int]:
+    now = time.monotonic()
+    for ticket, (_, expires_at) in list(_sse_tickets.items()):
+        if expires_at <= now:
+            _sse_tickets.pop(ticket, None)
+    ticket = uuid.uuid4().hex
+    _sse_tickets[ticket] = (user_id, now + _SSE_TICKET_TTL_SECONDS)
+    return ticket, _SSE_TICKET_TTL_SECONDS
+
+
+def resolve_sse_ticket(ticket: str) -> str | None:
+    record = _sse_tickets.get(ticket)
+    if not record:
+        return None
+    user_id, expires_at = record
+    if expires_at <= time.monotonic():
+        _sse_tickets.pop(ticket, None)
+        return None
+    return user_id
 
 
 async def _emit(user_id: str, event: dict) -> bool:
@@ -109,9 +134,14 @@ async def _retry_response(user_id: str, error: str) -> dict:
 
 
 @router.get("/stream")
-async def abstraction_sse(token: str = Query(...)):
-    user = await _require_user(token)
-    user_id = user.get("id", "anonymous")
+async def abstraction_sse(
+    ticket: str | None = Query(default=None),
+    token: str | None = Query(default=None),
+):
+    user_id = resolve_sse_ticket(ticket) if ticket else None
+    if not user_id:
+        user = await _require_user(token or "")
+        user_id = user.get("id", "anonymous")
 
     async def events():
         queue: asyncio.Queue = asyncio.Queue()
@@ -129,9 +159,19 @@ async def abstraction_sse(token: str = Query(...)):
     return EventSourceResponse(events())
 
 
+@router.post("/stream-ticket")
+async def issue_abstraction_stream_ticket(authorization: str = Header(default="")):
+    user = await _require_user(authorization.removeprefix("Bearer ").strip())
+    ticket, expires_in = issue_sse_ticket(str(user.get("id") or "anonymous"))
+    return {"ticket": ticket, "expiresIn": expires_in}
+
+
 @router.post("/init")
-async def init_abstraction(token: str = Query(...)):
-    user = await _require_user(token)
+async def init_abstraction(
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_request_user(token, authorization)
     user_id = user.get("id", "anonymous")
     return {
         "ok": True,
@@ -154,13 +194,14 @@ async def resume_abstraction(
 
 @router.post("/respond")
 async def receive_respond(
-    token: str = Query(...),
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
     audio: UploadFile | None = File(default=None),
     text: str | None = Form(default=None),
     transcriptSource: str | None = Form(default=None),
     submission_action: str | None = Form(default=None),
 ):
-    user = await _require_user(token)
+    user = await _require_request_user(token, authorization)
     user_id = user.get("id", "anonymous")
     if submission_action == "status":
         return {
@@ -203,10 +244,11 @@ async def receive_respond(
 
 @router.post("/audio-done")
 async def audio_done(
-    token: str = Query(...),
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
     audio_id: str | None = Form(default=None),
 ):
-    user = await _require_user(token)
+    user = await _require_request_user(token, authorization)
     user_id = user.get("id", "anonymous")
     if user_id not in abstraction_sessions:
         return {"ok": True, "events": []}
@@ -217,8 +259,11 @@ async def audio_done(
 
 
 @router.post("/stop")
-async def stop_abstraction(token: str = Query(...)):
-    user = await _require_user(token)
+async def stop_abstraction(
+    token: str | None = Query(default=None),
+    authorization: str | None = Header(default=None),
+):
+    user = await _require_request_user(token, authorization)
     user_id = user.get("id", "anonymous")
     if user_id not in abstraction_sessions:
         return {"ok": True, "events": []}

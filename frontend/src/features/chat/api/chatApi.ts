@@ -3,6 +3,10 @@ import { AUTH_TOKEN_KEY } from "@shared/storageKeys";
 import { FRONTEND_ONLY } from "@shared/devMode";
 import { getErrorMessage } from "@shared/errorUtils";
 import {
+  getStreamingHttpUrl,
+  getStreamingWebSocketCandidateUrls,
+} from "@shared/streamingOrigin";
+import {
   mockDeleteSession,
   mockFetchSessionDetail,
   mockFetchSessions,
@@ -17,6 +21,17 @@ import type {
 } from "@features/chat/types/chat";
 
 let unauthorizedHandler: (() => void) | null = null;
+const CHAT_WS_CONNECT_TIMEOUT_MS = 10_000;
+
+export type TextChatStreamPayload = {
+  text: string;
+  sessionId?: string | null;
+  promptMode?: "screening" | "companion";
+  systemPromptOverride?: string;
+  stage?: number;
+  assistantMessageId?: string;
+  ttsEnabled?: boolean;
+};
 
 function isCompanionSessionMeta(item: SessionMeta) {
   const title = (item.title || "").trim();
@@ -191,7 +206,10 @@ export async function streamSSE(
     ...(options.headers ?? {}),
     ...authHeaders,
   };
-  const res = await fetch(url, { ...options, headers: mergedHeaders });
+  const res = await fetch(getStreamingHttpUrl(url), {
+    ...options,
+    headers: mergedHeaders,
+  });
   if (res.status === 401) {
     triggerUnauthorized("Your session expired. Please log in again.");
   }
@@ -251,10 +269,151 @@ export async function streamSSE(
   }
 }
 
+class RetryableChatWebSocketError extends Error {}
+
+async function streamChatWebSocketAtUrl(
+  url: string,
+  token: string,
+  payload: TextChatStreamPayload,
+  onEvent: (event: StreamEvent) => void
+) {
+  await new Promise<void>((resolve, reject) => {
+    const ws = new WebSocket(url);
+    let settled = false;
+    let started = false;
+    let terminalEventReceived = false;
+    const connectTimer = window.setTimeout(() => {
+      finish(new RetryableChatWebSocketError("Chat WebSocket connection timed out."));
+      ws.close();
+    }, CHAT_WS_CONNECT_TIMEOUT_MS);
+
+    function finish(error?: Error) {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(connectTimer);
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    }
+
+    ws.onopen = () => {
+      window.clearTimeout(connectTimer);
+      started = true;
+      try {
+        ws.send(JSON.stringify({ type: "start", token, payload }));
+      } catch {
+        finish(new Error("Chat WebSocket start message failed."));
+      }
+    };
+
+    ws.onmessage = (message) => {
+      let event: StreamEvent;
+      try {
+        event = JSON.parse(String(message.data)) as StreamEvent;
+      } catch {
+        return;
+      }
+
+      try {
+        onEvent(event);
+      } catch (error) {
+        ws.close();
+        finish(
+          error instanceof Error
+            ? error
+            : new Error("Chat WebSocket event handling failed.")
+        );
+        return;
+      }
+
+      if (event.type === "done" || event.type === "error") {
+        terminalEventReceived = true;
+        ws.close(1000, "stream complete");
+        finish();
+      }
+    };
+
+    ws.onerror = () => {
+      finish(
+        started
+          ? new Error("Chat WebSocket connection failed after streaming started.")
+          : new RetryableChatWebSocketError("Chat WebSocket connection failed.")
+      );
+    };
+
+    ws.onclose = (event) => {
+      if (terminalEventReceived) {
+        finish();
+        return;
+      }
+      if (event.code === 4001) {
+        try {
+          triggerUnauthorized("Your session expired. Please log in again.");
+        } catch (error) {
+          finish(
+            error instanceof Error ? error : new Error("Authentication failed.")
+          );
+        }
+        return;
+      }
+      const message = `Chat WebSocket closed before completion (${
+        event.code || "unknown"
+      }).`;
+      finish(
+        started
+          ? new Error(message)
+          : new RetryableChatWebSocketError(message)
+      );
+    };
+  });
+}
+
+export async function streamChatWebSocket(
+  payload: TextChatStreamPayload,
+  onEvent: (event: StreamEvent) => void
+) {
+  if (FRONTEND_ONLY) {
+    await mockStreamSSE(
+      `${API_BASE}/chat/text/stream-tts`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      onEvent
+    );
+    return;
+  }
+
+  const token = getAuthTokenOrThrow();
+  let lastError: Error | null = null;
+
+  for (const url of getStreamingWebSocketCandidateUrls(
+    `${API_BASE}/chat/text/stream-tts-ws`
+  )) {
+    try {
+      await streamChatWebSocketAtUrl(url, token, payload, onEvent);
+      return;
+    } catch (error) {
+      lastError =
+        error instanceof Error
+          ? error
+          : new Error("Chat WebSocket connection failed.");
+      if (!(lastError instanceof RetryableChatWebSocketError)) {
+        throw lastError;
+      }
+    }
+  }
+
+  throw lastError ?? new Error("No chat WebSocket endpoint is available.");
+}
+
 export async function requestFullTts(
   text: string,
   sessionId?: string,
-  options?: { cacheKey?: string; messageId?: string }
+  options?: { cacheKey?: string; messageId?: string; signal?: AbortSignal }
 ) {
   const trimmed = text.trim();
   if (!trimmed) return null;
@@ -280,6 +439,7 @@ export async function requestFullTts(
       method: "POST",
       headers: { "Content-Type": "application/json", ...getAuthHeaders() },
       body: JSON.stringify(payload),
+      signal: options?.signal,
     });
     if (res.status === 401) {
       triggerUnauthorized("Your session expired. Please log in again.");

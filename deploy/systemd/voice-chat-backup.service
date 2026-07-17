@@ -1,0 +1,11 @@
+[Unit]
+Description=Back up Voice Chat patient and account data
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+Group=ubuntu
+UMask=0077
+Environment=VOICE_CHAT_BACKUP_RETENTION_DAYS=14
+ExecStart=/usr/bin/python3 /home/ubuntu/voice-chat-project/backend/scripts/backup_server_data.py

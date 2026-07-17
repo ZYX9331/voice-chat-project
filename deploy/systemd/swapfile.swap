@@ -1,0 +1,8 @@
+[Unit]
+Description=Voice Chat emergency swap
+
+[Swap]
+What=/swapfile
+
+[Install]
+WantedBy=swap.target

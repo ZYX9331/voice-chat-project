@@ -1,8 +1,10 @@
 import type {
   AdTestAudioReadyHandler,
+  DrawingArtifactPayload,
   TestBattery,
   TestStage,
 } from "@features/ad-test/types/adTest";
+import { getAssessmentBankAssetUrl } from "@features/ad-test/api/adTestApi";
 import MocaDrawingStage from "@features/ad-test/components/moca/MocaDrawingStage";
 import MocaNamingStage from "@features/ad-test/components/moca/MocaNamingStage";
 import MocaPlaceholderStage from "@features/ad-test/components/moca/MocaPlaceholderStage";
@@ -13,7 +15,10 @@ import MocaAbstractionStage from "@features/ad-test/components/moca/MocaAbstract
 import MocaRecallStage from "@features/ad-test/components/moca/MocaRecallStage";
 import MocaOrientationStage from "@features/ad-test/components/moca/MocaOrientationStage";
 import MocaLlmAssistStage from "@features/ad-test/components/moca/MocaLlmAssistStage";
+import MocaLocalNavigationStage from "@features/ad-test/components/moca/MocaLocalNavigationStage";
+import type { MocaLocalNavigationSelection } from "@features/ad-test/components/moca/mocaLocalNavigationBoundaryRuntime";
 import {
+  MOCA_LOCAL_NAVIGATION_UNITS,
   MOCA_MULTI_STEP_STAGE_CONFIG,
   MOCA_SIMPLE_RECORD_STAGE_CONFIG,
   MOCA_STAGE_META,
@@ -48,6 +53,15 @@ type AdTestContainerProps = {
     transcript: string;
   } | null;
   onLlmDialogueEntry?: (entry: LlmDialogueEntryInput) => void;
+  localNavigationSelection?: MocaLocalNavigationSelection | null;
+  onMocaUnitChange?: (unitId: string) => void;
+  onMocaDrawingSaved?: (
+    unitId: string,
+    artifact: DrawingArtifactPayload
+  ) => void;
+  onMocaLocalUnitComplete?: (unitId: string) => void;
+  onNavigationBlockingChange?: (blocked: boolean) => void;
+  mocaLocalNavigationIsolation?: boolean;
 };
 
 export default function AdTestContainer({
@@ -62,6 +76,12 @@ export default function AdTestContainer({
   disabled = false,
   serialSevensDirective,
   onLlmDialogueEntry,
+  localNavigationSelection,
+  onMocaUnitChange,
+  onMocaDrawingSaved,
+  onMocaLocalUnitComplete,
+  onNavigationBlockingChange,
+  mocaLocalNavigationIsolation = false,
 }: AdTestContainerProps) {
   if (!isActive) {
     return (
@@ -69,6 +89,71 @@ export default function AdTestContainer({
         <p className="text-lg font-medium text-slate-600">测试已结束</p>
       </section>
     );
+  }
+
+  if (import.meta.env.DEV && localNavigationSelection) {
+    const { unit, entry, state } = localNavigationSelection;
+    return (
+      <MocaLocalNavigationStage
+        unit={unit}
+        entry={entry}
+        state={state}
+        onComplete={() => onMocaLocalUnitComplete?.(unit.id)}
+        onUnitMounted={onMocaUnitChange}
+        renderFirstDrawing={
+          unit.kind === "drawing"
+            ? () => (
+                <MocaDrawingStage
+                  stage={unit.stage as TestStage}
+                  battery={battery}
+                  autoPlayAudioUrl={
+                    unit.audioAssets[0]
+                      ? getAssessmentBankAssetUrl(
+                          battery,
+                          unit.audioAssets[0]
+                        )
+                      : ""
+                  }
+                  onAutoPlayHandled={() => {}}
+                  onStageComplete={() =>
+                    onMocaLocalUnitComplete?.(unit.id)
+                  }
+                  onDrawingSaved={(artifact) =>
+                    onMocaDrawingSaved?.(unit.id, artifact)
+                  }
+                  onNavigationBlockingChange={
+                    onNavigationBlockingChange
+                  }
+                  onMocaUnitChange={onMocaUnitChange}
+                  disabled={disabled}
+                />
+              )
+            : undefined
+        }
+      />
+    );
+  }
+
+  if (
+    import.meta.env.DEV &&
+    mocaLocalNavigationIsolation &&
+    battery === "moca-8.3-mandarin" &&
+    stage === 8
+  ) {
+    const unit = MOCA_LOCAL_NAVIGATION_UNITS.find(
+      (candidate) => candidate.id === "8-fluency"
+    );
+    if (unit) {
+      return (
+        <MocaLocalNavigationStage
+          unit={unit}
+          entry="first"
+          state={{ completion: "pending" }}
+          onComplete={onStageComplete}
+          onUnitMounted={onMocaUnitChange}
+        />
+      );
+    }
   }
 
   if (battery === "moca-8.3-mandarin" && stage <= 3) {
@@ -80,6 +165,11 @@ export default function AdTestContainer({
         autoPlayAudioUrl={autoPlayAudioUrl}
         onAutoPlayHandled={onAutoPlayHandled}
         onStageComplete={onStageComplete}
+        onDrawingSaved={(artifact) =>
+          onMocaDrawingSaved?.(`${stage}-drawing`, artifact)
+        }
+        onNavigationBlockingChange={onNavigationBlockingChange}
+        onMocaUnitChange={onMocaUnitChange}
         disabled={disabled}
       />
     );
@@ -94,6 +184,7 @@ export default function AdTestContainer({
         onAutoPlayHandled={onAutoPlayHandled}
         onAudioReady={onAudioReady}
         onRecordingStateChange={onRecordingStateChange}
+        onMocaUnitChange={onMocaUnitChange}
         disabled={disabled}
       />
     );
@@ -112,6 +203,7 @@ export default function AdTestContainer({
         onAudioReady={onAudioReady}
         onRecordingStateChange={onRecordingStateChange}
         onStageComplete={onStageComplete}
+        onMocaUnitChange={onMocaUnitChange}
         twoTrials
         disabled={disabled}
       />
@@ -128,6 +220,7 @@ export default function AdTestContainer({
           onAudioReady={onAudioReady}
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
+          onMocaUnitChange={onMocaUnitChange}
           disabled={disabled}
           onLlmDialogueEntry={onLlmDialogueEntry}
         />
@@ -142,6 +235,7 @@ export default function AdTestContainer({
           onAudioReady={onAudioReady}
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
+          onMocaUnitChange={onMocaUnitChange}
           disabled={disabled}
           onLlmDialogueEntry={onLlmDialogueEntry}
         />
@@ -156,6 +250,7 @@ export default function AdTestContainer({
           onAudioReady={onAudioReady}
           onRecordingStateChange={onRecordingStateChange}
           onStageComplete={onStageComplete}
+          onMocaUnitChange={onMocaUnitChange}
           disabled={disabled}
           onLlmDialogueEntry={onLlmDialogueEntry}
         />
@@ -190,6 +285,7 @@ export default function AdTestContainer({
         onAutoPlayHandled={onAutoPlayHandled}
         onAudioReady={onAudioReady}
         onRecordingStateChange={onRecordingStateChange}
+        onMocaUnitChange={onMocaUnitChange}
         disabled={disabled}
         serialSevensDirective={serialSevensDirective}
       />
@@ -209,6 +305,7 @@ export default function AdTestContainer({
           onAutoPlayHandled={onAutoPlayHandled}
           onAudioReady={onAudioReady}
           onRecordingStateChange={onRecordingStateChange}
+          onMocaUnitChange={onMocaUnitChange}
           disabled={disabled}
           onLlmDialogueEntry={onLlmDialogueEntry}
         />

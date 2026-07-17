@@ -42,7 +42,7 @@
 - 音频与跨域：`FFMPEG_BIN`、`ALLOW_ORIGINS`。
 
 ## Vite 代理说明
-- 已在 `frontend/vite.config.ts` 里配置代理。前缀清单由 `frontend/src/shared/apiProxyPrefixes.ts` 统一维护，并由 Vite 与 Pages Function 共用，所有请求都转发到本机 `http://127.0.0.1:8001`。
+- 已在 `frontend/vite.config.ts` 里配置本机开发代理。前缀清单由 `frontend/src/shared/apiProxyPrefixes.ts` 维护，开发请求转发到本机 `http://127.0.0.1:8001`；新增顶级前缀时还要同步更新 `deploy/nginx/voice-chat`。
 
 ## 后端模块结构
 - `backend/main.py`：兼容入口，重新导出 `backend/app/main.py`
@@ -72,7 +72,7 @@ http://127.0.0.1:5173
 ```
 
 ### 对外演示与生产访问
-本机开发服务器只用于本机验证，不对外开放端口。对外入口固定为 `https://voxsense.pages.dev`；前端 API 始终保持同源，由 Pages Function 使用 Cloudflare Secret `BACKEND_ORIGIN` 转发到后端。不得将后端裸 IP、ngrok、临时 Tunnel 地址或 `VITE_API_BASE` 写入前端代码、构建配置或公开文档。
+本机开发服务器只用于本机验证，不对外开放端口。对外入口固定为 `https://voxsense.pages.dev`，Cloudflare Pages 只托管静态前端；生产构建通过 `frontend/.env.production` 的 `VITE_API_BASE`、`VITE_STREAM_ORIGIN` 和 `VITE_AD_TEST_RESULT_WS_ORIGIN` 将所有业务请求直连腾讯云 Nginx 443。不得恢复 Pages Function、ngrok 或临时 Tunnel。
 
 ## Smoke Test
 在仓库根目录运行：

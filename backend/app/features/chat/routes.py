@@ -1,11 +1,10 @@
 ﻿import asyncio
-import base64
 import uuid
 
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, HTTPException, Header, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 
-from app.features.auth.service import get_user_from_authorization
+from app.features.auth.service import get_user_from_authorization, get_user_from_token
 from app.features.chat.service import (
     build_chat_messages as build_chat_messages_service,
     iter_ark_stream as iter_ark_stream_service,
@@ -17,17 +16,17 @@ from app.features.chat.structured_reply import (
     extract_streamed_patient_text,
     parse_structured_reply,
 )
+from app.features.chat.streaming import iter_text_chat_tts_events
 from app.core.config import (
     ARK_MODEL,
     MAX_HISTORY_ROUNDS,
-    TTS_ENCODING,
 )
-from app.core.models import TextChatRequest
+from app.core.models import TextChatRequest, TextChatWebSocketStart
 from app.features.sessions.service import (
     append_chat_turn as append_chat_turn_service,
     get_session_detail as get_session_detail_service,
 )
-from app.features.tts.service import has_tts_sse_env, stream_tts_v3_sse
+from app.features.tts.service import has_tts_sse_env
 from app.core.utils import (
     sse_event,
     make_session_id,
@@ -91,6 +90,50 @@ def get_router(store_lock):
         if title:
             return title
         return shorten_title(fallback_text) if fallback_text else "New Chat"
+
+    async def create_text_tts_event_stream(payload: TextChatRequest, user: dict):
+        user_text = (payload.text or "").strip()
+        if not user_text:
+            raise HTTPException(status_code=400, detail="text is required")
+
+        user_id = user.get("id")
+        sid = payload.sessionId or make_session_id()
+        prompt_mode = payload.promptMode
+        if payload.sessionId:
+            existing = await get_session_detail(payload.sessionId, user_id)
+            if not existing:
+                raise HTTPException(status_code=404, detail="session not found")
+            if existing.get("promptMode"):
+                prompt_mode = existing.get("promptMode")
+
+        session_title = await resolve_session_title(sid, user_id, user_text)
+        user_message = make_user_message(user_text, input_type="text")
+        prompt_mode, system_prompt = resolve_system_prompt(
+            prompt_mode, payload.systemPromptOverride, payload.stage
+        )
+
+        return iter_text_chat_tts_events(
+            session_id=sid,
+            session_title=session_title,
+            transcript=user_text,
+            message_provider=lambda: build_chat_messages_service(
+                session_id=sid,
+                user_text=user_text,
+                history_provider=lambda session_id: get_model_history(session_id, user_id),
+                system_prompt=system_prompt,
+            ),
+            persist_turn=lambda assistant_text, assistant_meta: append_chat_turn(
+                sid,
+                user_id,
+                user_message,
+                assistant_text,
+                assistant_meta=assistant_meta,
+                prompt_mode=prompt_mode,
+                system_prompt_snapshot=system_prompt,
+                assistant_message_id=payload.assistantMessageId,
+            ),
+            tts_enabled=payload.ttsEnabled is not False and has_tts_sse_env(),
+        )
 
     @router.post("/chat/text")
     async def chat_text(payload: TextChatRequest, authorization: str | None = Header(default=None)):
@@ -245,128 +288,57 @@ def get_router(store_lock):
         authorization: str | None = Header(default=None),
     ):
         user = require_user(authorization)
-        user_text = (payload.text or "").strip()
-        if not user_text:
-            raise HTTPException(status_code=400, detail="text is required")
-
-        sid = payload.sessionId or make_session_id()
-        prompt_mode = payload.promptMode
-        if payload.sessionId:
-            existing = await get_session_detail(payload.sessionId, user.get("id"))
-            if not existing:
-                raise HTTPException(status_code=404, detail="session not found")
-            if existing.get("promptMode"):
-                prompt_mode = existing.get("promptMode")
-        session_title = await resolve_session_title(sid, user.get("id"), user_text)
-        user_message = make_user_message(user_text, input_type="text")
-        prompt_mode, system_prompt = resolve_system_prompt(
-            prompt_mode, payload.systemPromptOverride, payload.stage
-        )
+        events = await create_text_tts_event_stream(payload, user)
 
         async def event_stream():
-            queue: asyncio.Queue[dict | None] = asyncio.Queue()
-            tts_enabled = payload.ttsEnabled is not False and has_tts_sse_env()
-
-            async def producer():
-                assistant_parts: list[str] = []
-                streamed_patient_text = ""
-
-                try:
-                    await queue.put(
-                        {
-                            "type": "start",
-                            "sessionId": sid,
-                            "sessionTitle": session_title,
-                            "transcript": user_text,
-                        }
-                    )
-
-                    messages = await build_chat_messages_service(
-                        session_id=sid,
-                        user_text=user_text,
-                        history_provider=lambda session_id: get_model_history(
-                            session_id, user.get("id")
-                        ),
-                        system_prompt=system_prompt,
-                    )
-                    async for delta in iter_ark_stream_service(messages):
-                        assistant_parts.append(delta)
-                        patient_text = extract_streamed_patient_text("".join(assistant_parts))
-                        if not patient_text:
-                            continue
-                        if patient_text.startswith(streamed_patient_text):
-                            streamed_delta = patient_text[len(streamed_patient_text) :]
-                        else:
-                            streamed_delta = patient_text
-                        if streamed_delta:
-                            streamed_patient_text = patient_text
-                            await queue.put({"type": "delta", "content": streamed_delta})
-
-                    raw_assistant_text = "".join(assistant_parts).strip()
-                    structured_reply = parse_structured_reply(raw_assistant_text)
-                    assistant_text = structured_reply.patient_text
-                    if assistant_text and assistant_text != streamed_patient_text:
-                        if assistant_text.startswith(streamed_patient_text):
-                            streamed_delta = assistant_text[len(streamed_patient_text) :]
-                        else:
-                            streamed_delta = assistant_text
-                        if streamed_delta:
-                            await queue.put({"type": "delta", "content": streamed_delta})
-                    session = await append_chat_turn(
-                        sid,
-                        user.get("id"),
-                        user_message,
-                        assistant_text,
-                        assistant_meta=build_structured_reply_meta(structured_reply),
-                        prompt_mode=prompt_mode,
-                        system_prompt_snapshot=system_prompt,
-                        assistant_message_id=assistant_message_id,
-                    )
-                    if not session:
-                        raise HTTPException(status_code=404, detail="session not found")
-
-                    if tts_enabled and assistant_text:
-                        index = 0
-                        try:
-                            async for audio in stream_tts_v3_sse(assistant_text, sid):
-                                index += 1
-                                audio_b64 = base64.b64encode(audio).decode("utf-8")
-                                payload = {
-                                    "type": "audio_segment",
-                                    "segmentId": f"seg_{index:03d}",
-                                    "index": index,
-                                    "encoding": TTS_ENCODING,
-                                    "audio": audio_b64,
-                                }
-                                await queue.put(payload)
-                        except Exception as e:
-                            print(f"SSE stream failed, fallback to /tts/full: {e}")
-                        finally:
-                            await queue.put({"type": "audio_done"})
-                    else:
-                        await queue.put({"type": "audio_done"})
-
-                    await queue.put({"type": "done"})
-                except Exception as e:
-                    await queue.put({"type": "error", "message": str(e)})
-                finally:
-                    await queue.put(None)
-
-            producer_task = asyncio.create_task(producer())
-            try:
-                while True:
-                    item = await queue.get()
-                    if item is None:
-                        break
-                    yield sse_event(item)
-            finally:
-                producer_task.cancel()
+            async for item in events:
+                yield sse_event(item)
 
         return StreamingResponse(
             event_stream(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    @router.websocket("/chat/text/stream-tts-ws")
+    async def chat_text_stream_tts_ws(websocket: WebSocket):
+        await websocket.accept()
+
+        try:
+            try:
+                message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+                start = TextChatWebSocketStart.model_validate(message)
+            except Exception:
+                await websocket.send_json(
+                    {"type": "error", "message": "invalid WebSocket start message"}
+                )
+                await websocket.close(code=4000, reason="invalid start message")
+                return
+
+            user = get_user_from_token(start.token)
+            if not user:
+                await websocket.send_json({"type": "error", "message": "invalid token"})
+                await websocket.close(code=4001, reason="unauthorized")
+                return
+
+            try:
+                events = await create_text_tts_event_stream(start.payload, user)
+            except HTTPException as exc:
+                await websocket.send_json(
+                    {"type": "error", "message": str(exc.detail)}
+                )
+                await websocket.close(code=4000, reason="invalid request")
+                return
+
+            async for event in events:
+                await websocket.send_json(event)
+        except WebSocketDisconnect:
+            return
+        finally:
+            try:
+                await websocket.close()
+            except RuntimeError:
+                pass
 
     return router
 
