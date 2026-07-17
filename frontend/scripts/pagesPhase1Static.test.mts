@@ -5,7 +5,7 @@ import test from "node:test";
 const readSource = (path: string) =>
   readFileSync(new URL(path, import.meta.url), "utf8");
 
-const headers = readSource("../public/_headers");
+const headers = readSource("../public/_headers").replace(/\r\n/g, "\n");
 const indexHtml = readSource("../index.html");
 
 test("Pages caches only hashed assets and keeps HTML out of immutable rules", () => {
