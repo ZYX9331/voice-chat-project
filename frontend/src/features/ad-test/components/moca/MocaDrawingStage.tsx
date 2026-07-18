@@ -19,6 +19,7 @@ import type {
   TestBattery,
   TestStage,
 } from "@features/ad-test/types/adTest";
+import { fetchExportBackgroundBlob } from "@features/ad-test/utils/exportBackgroundFetch";
 import { playExclusiveAudioUrl } from "@shared/audio/exclusiveAudio";
 import { registerMocaNavigationDiscardHandler } from "@shared/audio/transientAudio";
 import { useCompatibility } from "@shared/runtime/useCompatibility";
@@ -329,11 +330,12 @@ export default function MocaDrawingStage({
 
     void (async () => {
       try {
-        const response = await fetch(assetUrl, { signal: controller.signal });
-        if (!response.ok) {
-          throw new Error(`Failed to load export background: ${response.status}`);
-        }
-        const blob = await response.blob();
+        const blob = await fetchExportBackgroundBlob(assetUrl, {
+          signal: controller.signal,
+          isActive: () =>
+            !disposed &&
+            drawingActivityTokenRef.current === activityToken,
+        });
         const dataUrl = await readBlobAsDataUrl(blob);
         if (
           disposed ||
@@ -348,7 +350,13 @@ export default function MocaDrawingStage({
             : current
         );
       } catch (error) {
-        if (controller.signal.aborted || disposed) return;
+        if (
+          controller.signal.aborted ||
+          disposed ||
+          drawingActivityTokenRef.current !== activityToken
+        ) {
+          return;
+        }
         console.warn("[MocaDrawingStage] Failed to prepare export background.", error);
         setExportBackgroundImageUrl("");
         setErrorMessage("Failed to prepare the drawing background for export. Refresh and try again.");
