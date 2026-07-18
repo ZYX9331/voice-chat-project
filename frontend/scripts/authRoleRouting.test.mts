@@ -22,3 +22,10 @@ test("ordinary users enter self-assessment only after selecting the assessment e
   assert.equal(resolveAuthenticatedRolePath("user", "patient"), "/companion");
   assert.equal(resolveAuthenticatedRolePath("admin", "staff"), "/screening-admin");
 });
+
+test("the companion entry opens companion chat for every supported account role", () => {
+  assert.equal(resolveAuthenticatedRolePath("user", "patient"), "/companion");
+  assert.equal(resolveAuthenticatedRolePath("clinician", "patient"), "/companion");
+  assert.equal(resolveAuthenticatedRolePath("admin", "patient"), "/companion");
+  assert.equal(resolveAuthenticatedRolePath(undefined, "patient"), null);
+});
