@@ -63,7 +63,7 @@ export async function fetchExportBackgroundBlob(
   for (let attempt = 1; attempt <= EXPORT_BACKGROUND_FETCH_ATTEMPTS; attempt += 1) {
     ensureActive(signal, isActive);
     try {
-      const response = await fetchImpl(assetUrl, { signal });
+      const response = await fetchImpl(assetUrl, { signal, cache: "reload" });
       if (!response.ok) {
         throw new Error(`Failed to load export background: ${response.status}`);
       }

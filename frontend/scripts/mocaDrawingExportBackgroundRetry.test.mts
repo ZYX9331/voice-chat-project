@@ -6,13 +6,16 @@ import {
 } from "../src/features/ad-test/utils/exportBackgroundFetch.ts";
 
 test("export background retries transient failures and returns the successful blob", async () => {
+  const signal = new AbortController().signal;
   let attempts = 0;
+  const requestInits: Array<RequestInit | undefined> = [];
   const blob = await fetchExportBackgroundBlob("/background.svg", {
-    signal: new AbortController().signal,
+    signal,
     isActive: () => true,
     retryDelayMs: 0,
-    fetchImpl: async () => {
+    fetchImpl: async (_input, init) => {
       attempts += 1;
+      requestInits.push(init);
       if (attempts < EXPORT_BACKGROUND_FETCH_ATTEMPTS) {
         throw new TypeError("Failed to fetch");
       }
@@ -21,6 +24,9 @@ test("export background retries transient failures and returns the successful bl
   });
 
   assert.equal(attempts, EXPORT_BACKGROUND_FETCH_ATTEMPTS);
+  for (const init of requestInits) {
+    assert.deepEqual(init, { signal, cache: "reload" });
+  }
   assert.equal(await blob.text(), "<svg />");
 });
 
